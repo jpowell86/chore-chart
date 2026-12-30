@@ -1061,7 +1061,7 @@ $("myReorder").onclick = () => { setReorder(!reordering); render(); };
 let shownDay = dayKey(new Date());
 function tick(){
   const now = new Date();
-  $("clock").textContent = now.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit"});
+  $("clock").textContent = now.toLocaleTimeString(undefined, {hour:"numeric", minute:"2-digit", second:"2-digit"});
   if(dayKey(now) !== shownDay){ shownDay = dayKey(now); render(); }  // new day at midnight
 }
 tick();

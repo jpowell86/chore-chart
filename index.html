@@ -30,10 +30,10 @@ input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inher
 button small{display:block;font-size:14px;opacity:.85}
 header{align-items:center;flex-wrap:wrap}
 .top{display:flex;align-items:center;gap:8px}
-#themeToggle{position:relative;flex:none;width:64px;min-height:36px;height:36px;margin:0;padding:0;border-radius:18px;background:#7a8699;border:0}
-#themeToggle::after{content:"";position:absolute;top:4px;left:4px;width:28px;height:28px;border-radius:50%;background:#fff;transition:left .15s}
-#themeToggle[aria-checked=true]{background:#2563c9}
-#themeToggle[aria-checked=true]::after{left:32px}
+#themeToggle,#lockToggle{position:relative;flex:none;width:64px;min-height:36px;height:36px;margin:0;padding:0;border-radius:18px;background:#7a8699;border:0}
+#themeToggle::after,#lockToggle::after{content:"";position:absolute;top:4px;left:4px;width:28px;height:28px;border-radius:50%;background:#fff;transition:left .15s}
+#themeToggle[aria-checked=true],#lockToggle[aria-checked=true]{background:#2563c9}
+#themeToggle[aria-checked=true]::after,#lockToggle[aria-checked=true]::after{left:32px}
 h3{margin:14px 0 4px;font-size:17px}
 .late{color:#e8590c}
 #reqAmount{min-width:70px;text-align:center;font-size:32px;align-self:center}
@@ -43,9 +43,12 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+.lockSwitch{display:flex;align-items:center;gap:8px;margin-right:8px}
+.top{flex-wrap:wrap;justify-content:flex-end}
+#menuBtn{width:auto;min-height:36px;margin:0;font-size:16px;color:var(--ink)}
+#alerts button{justify-content:flex-start;min-height:44px;margin:0 0 8px;border-color:#e8590c;background:var(--card);font-weight:700}
 #reorderDone{position:fixed;right:12px;bottom:12px;background:var(--card);box-shadow:0 4px 16px rgba(0,0,0,.4);z-index:5}
 .titleRow{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-#heading{cursor:pointer}
 .titleRow #histToggle{color:var(--ink);width:auto;min-height:40px;margin:0;font-size:16px}
 main section{display:flex;flex-direction:column;max-height:max(320px,calc(100vh - 150px))}
 .scroll{overflow-y:auto;min-height:0;overscroll-behavior:contain;padding-right:6px;scrollbar-width:auto;scrollbar-color:#7a8699 transparent}
@@ -68,8 +71,11 @@ button:disabled{opacity:.3}
 </style>
 </head>
 <body>
-<header><div><div class="titleRow"><h1 id="heading" role="button" tabindex="0">Today’s Chores</h1><button id="histToggle" type="button">📜 History</button></div><p id="version"></p></div><div class="top">
+<header><div><div class="titleRow"><h1 id="heading">Today’s Chores</h1><button id="histToggle" type="button">📜 History</button></div><p id="version"></p></div><div class="top">
+<button id="menuBtn" type="button" hidden>⚙️ Parent menu</button>
+<span id="lockIcons" class="lockSwitch"><span aria-hidden="true">🔒</span><button id="lockToggle" type="button" role="switch" aria-label="Parent unlock" aria-checked="false"></button><span aria-hidden="true">🔓</span></span>
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span><div class="when"><div id="clock"></div><div id="date"></div></div></div></header>
+<div id="alerts" role="status"></div>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
 <div id="kidLogin" hidden><label>Your sign-in email<input id="kidEmail" type="email"></label><label>Your password<input id="kidPw" type="password"></label><div class="row"><button id="kidGo" type="button">Sign in</button></div></div>
@@ -187,7 +193,7 @@ button:disabled{opacity:.3}
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 9;  // raise by 1 with every change so open devices reload
+const VERSION = 10;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -655,6 +661,7 @@ function render(){
   renderRequests();
   renderKids();
   renderIdeas();
+  renderAlerts();
   $("mine").hidden = !mineId();
   if(me && ready && !mineId()) status("This sign-in isn’t linked to a child yet. Ask a parent.");
 }
@@ -1048,7 +1055,7 @@ Object.entries(resets).forEach(([id,reset]) => $(id).addEventListener("close", (
 
 $("lock").addEventListener("close", () => {
   $("parentPw").value = ""; $("kb").hidden = true;
-  if(!parent){ pendingEdit = null; pendingReorder = false; }
+  if(!parent){ pendingEdit = null; pendingReorder = false; afterUnlock = null; }
 });
 ["click","input"].forEach(t => $("lock").addEventListener(t, () => stayOpen()));
 
@@ -1069,7 +1076,7 @@ $("parentGo").onclick = async () => {
   catch(e){ $("pinMsg").textContent = "Couldn’t sign in, try again"; return; }
   $("parentPw").value = ""; $("lock").close();
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
-  if(!pendingEdit && !pendingReorder) $("editor").showModal();
+  const next = afterUnlock; afterUnlock = null; if(next) next();
   if(pendingEdit){ const id = pendingEdit; pendingEdit = null; editChore(id); }
   if(pendingReorder){ pendingReorder = false; setReorder(true); render(); }
 };
@@ -1083,12 +1090,24 @@ $("familyGo").onclick = () => familySignIn($("familyPw").value);
   ["click","input"].forEach(t => $(id).addEventListener(t, () => { if(parent) stayOpen(); })));
 $("reorderDone").onclick = lock;
 $("toggle").onclick = lock;
-$("heading").onclick = () => {
-  if(kidMode) return;   // children's own devices have no parent tools
-  if(parent){ status(""); $("editor").showModal(); stayOpen(); return; }
-  $("pinMsg").textContent = "Parent password"; $("lock").showModal(); stayOpen();
-};
-$("heading").addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); $("heading").click(); } });
+// ----- Lock switch and alerts -----
+let afterUnlock = null;
+function askPassword(message, then){
+  afterUnlock = then; $("pinMsg").textContent = message; $("lock").showModal(); stayOpen();
+}
+const openMenu = () => { status(""); $("editor").showModal(); stayOpen(); };
+$("lockToggle").onclick = () => parent ? lock() : askPassword("Parent password", openMenu);
+$("menuBtn").onclick = openMenu;
+function renderAlerts(){
+  $("lockIcons").hidden = kidMode;
+  $("lockToggle").setAttribute("aria-checked", !!parent);
+  $("menuBtn").hidden = !parent;
+  const box = $("alerts"); box.textContent = "";
+  if(me) return;   // alerts are for parents, on the family screen
+  const alert = (text, open) => box.append(mini(text, () => parent ? open() : askPassword("Parent password to review", open)));
+  pending().forEach(r => alert("🎁 " + nameOf(r.kid) + " requests: " + r.note + " (" + r.pts + " points)", () => openRequest(r.kid)));
+  Object.values(data.ideas || {}).forEach(i => alert("💡 " + nameOf(i.kid) + " suggests a chore: " + i.task, openMenu));
+}
 $("freq").onchange = () => $("days").hidden = $("freq").value !== "days";
 $("cancel").onclick = () => fill();
 $("saveChore").onclick = async () => {

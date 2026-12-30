@@ -68,7 +68,7 @@ button:disabled{opacity:.3}
 </style>
 </head>
 <body>
-<header><div><div class="titleRow"><h1 id="heading" role="button" tabindex="0">Today’s Chores</h1><button id="histToggle" type="button">📜 Points history</button></div><p id="version"></p></div><div class="top">
+<header><div><div class="titleRow"><h1 id="heading" role="button" tabindex="0">Today’s Chores</h1><button id="histToggle" type="button">📜 History</button></div><p id="version"></p></div><div class="top">
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span><div class="when"><div id="clock"></div><div id="date"></div></div></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
@@ -89,7 +89,7 @@ button:disabled{opacity:.3}
 <dialog id="historyDialog">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p class="dlgStatus" role="status"></p>
-  <h2>Points history</h2>
+  <h2>History</h2>
   <div id="history"></div>
 </dialog>
 <dialog id="requests">
@@ -187,7 +187,7 @@ button:disabled{opacity:.3}
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 8;  // raise by 1 with every change so open devices reload
+const VERSION = 9;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -297,8 +297,10 @@ function start(){
 
 // History of checks and unchecks. A failure here never undoes the check-off
 async function record(who, choreId, rec, on){
+  await addLog(who, {kid:rec.kid, task:((data.list || {})[choreId] || {}).task || "Removed chore", pts:rec.pts, on, time:Date.now()});
+}
+async function addLog(who, entry){
   const id = "/log/h" + Date.now() + Math.floor(Math.random()*1000);
-  const entry = {kid:rec.kid, task:((data.list || {})[choreId] || {}).task || "Removed chore", pts:rec.pts, on, time:Date.now()};
   try{
     const r = await fetch(URL_ + id + ".json?auth=" + await token(who), {method:"PUT", body:JSON.stringify(entry)});
     if(!r.ok) throw 0;
@@ -546,6 +548,7 @@ async function toggleStep(c, step, kidName){
   const path = "/progress/" + c.id + "/" + periodKey(c) + "/" + step.id;
   const on = !ticked(c)[step.id];
   if(!await write(path, on ? true : null)) return;
+  await addLog(family, {kid:me ? mine : columnOf(c), task:c.task, step:step.text, pts:0, on, time:Date.now()});
   if(!on && rec) await write("/" + rec.day + "/" + c.id, null);   // no longer complete
   else if(on && !rec && stepsDone(c) === c.steps.length){
     const kid = kidName || (me && mine);
@@ -832,7 +835,7 @@ function renderHistory(){
   const groups = new Map(kids().filter(k => !me || k.id === mineId()).map(k => [k.id, {name:k.name, entries:[]}]));
   list.forEach(e => {
     const k = kids().find(x => isKid(x, e.kid)), key = k ? k.id : e.kid;
-    if(!groups.has(key)) groups.set(key, {name:nameOf(e.kid), entries:[]});
+    if(!groups.has(key)) groups.set(key, {name:key === "shared" ? "Shared chore steps" : nameOf(e.kid), entries:[]});
     groups.get(key).entries.push(e);
   });
   groups.forEach((g,key) => {
@@ -850,7 +853,9 @@ function renderHistory(){
       const when = new Date(e.time).toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
       const check = "on" in e;
       row.append(el("p", when + ": " + (check
-        ? (e.on ? "✅ Checked " : "↩️ Unchecked ") + e.task + " (" + (e.on ? "+" : "−") + e.pts + " points)"
+        ? e.step
+          ? (e.on ? "☑ Ticked step “" : "☐ Unticked step “") + e.step + "” of " + e.task
+          : (e.on ? "✅ Checked " : "↩️ Unchecked ") + e.task + " (" + (e.on ? "+" : "−") + e.pts + " points)"
         : (e.delta > 0 ? "+" : "") + e.delta + " points, " + e.note)));
       if(parent && !check) row.append(mini(undoing === e.id ? "Tap again to delete" : "Delete", () => {
         if(undoing !== e.id){ undoing = e.id; render(); return; }

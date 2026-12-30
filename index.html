@@ -44,6 +44,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+.titleRow{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+#heading{cursor:pointer}
+.titleRow #histToggle{color:var(--ink);width:auto;min-height:40px;margin:0;font-size:16px}
 main section{display:flex;flex-direction:column;max-height:max(320px,calc(100vh - 150px))}
 .scroll{overflow-y:auto;min-height:0;overscroll-behavior:contain;padding-right:6px;scrollbar-width:auto;scrollbar-color:#7a8699 transparent}
 .scroll>*{flex:none}
@@ -65,7 +68,7 @@ button:disabled{opacity:.3}
 </style>
 </head>
 <body>
-<header><div><h1 id="heading">Today’s Chores</h1><p id="version"></p></div><div class="top">
+<header><div><div class="titleRow"><h1 id="heading" role="button" tabindex="0">Today’s Chores</h1><button id="histToggle" type="button">📜 Points history</button></div><p id="version"></p></div><div class="top">
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span><div class="when"><div id="clock"></div><div id="date"></div></div></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
@@ -77,14 +80,12 @@ button:disabled{opacity:.3}
   <div class="row"><button type="button" data-kb="idea">⌨️ Keyboard</button><button id="ideaSend" type="button">Send to a parent</button></div>
   <p id="ideaMsg" role="status"></p>
 </div>
-<button id="toggle" type="button">🔒 Edit chores</button>
 <dialog id="lock">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p id="pinMsg" role="status">Parent password</p>
   <input id="parentPw" type="password" aria-label="Parent password">
   <div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div>
 </dialog>
-<button id="histToggle" type="button">📜 Points history</button>
 <dialog id="historyDialog">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p class="dlgStatus" role="status"></p>
@@ -111,6 +112,7 @@ button:disabled{opacity:.3}
     <button type="button" data-open="pointsDialog">⭐ Points</button>
     <button type="button" data-open="overDialog">✏️ Override</button>
     <button id="reorder" type="button">↕️ Reorder chores</button>
+    <button id="toggle" type="button">🔒 Lock editor</button>
   </div>
   <div id="ideaList"></div>
   <dialog id="overDialog">
@@ -182,7 +184,7 @@ button:disabled{opacity:.3}
   </dialog>
 </div>
 <script>
-const VERSION = 6;  // raise by 1 with every change so open devices reload
+const VERSION = 7;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -1059,6 +1061,7 @@ $("parentGo").onclick = async () => {
   catch(e){ $("pinMsg").textContent = "Couldn’t sign in, try again"; return; }
   $("parentPw").value = ""; $("lock").close(); $("editor").hidden = false;
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
+  if(!pendingEdit && !pendingReorder) $("editor").scrollIntoView();
   if(pendingEdit){ const id = pendingEdit; pendingEdit = null; editChore(id); }
   if(pendingReorder){ pendingReorder = false; setReorder(true); render(); }
 };
@@ -1073,6 +1076,12 @@ $("toggle").onclick = () => {
   if(!$("editor").hidden){ lock(); return; }
   $("pinMsg").textContent = "Parent password"; $("lock").showModal(); stayOpen();
 };
+$("heading").onclick = () => {
+  if(kidMode) return;   // children's own devices have no parent tools
+  if(!$("editor").hidden){ $("editor").scrollIntoView(); return; }
+  $("toggle").onclick();
+};
+$("heading").addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); $("heading").click(); } });
 $("freq").onchange = () => $("days").hidden = $("freq").value !== "days";
 $("cancel").onclick = () => fill();
 $("saveChore").onclick = async () => {

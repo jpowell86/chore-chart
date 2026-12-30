@@ -543,6 +543,7 @@ function render(){
   // The family name lives only in the database, so it appears after sign-in
   $("heading").textContent = data.familyName
     ? "Today’s Chores for the " + data.familyName + " Family" : "Today’s Chores";
+  document.title = $("heading").textContent;
     document.getElementById("date").textContent =
     now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
   const board = document.getElementById("board"); board.textContent = "";

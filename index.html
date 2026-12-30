@@ -44,6 +44,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .row.end{justify-content:flex-end}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
+[hidden]{display:none!important}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -108,6 +109,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <h2 id="formTitle">Add a chore</h2>
   <label>Chore name<input id="task" maxlength="40"></label>
   <label>Emoji (tap one or type your own)<input id="emoji" maxlength="8"></label>
+  <label>Search emojis<input id="emojiSearch" type="search" placeholder="Try cow, dog or trash"></label>
+  <div class="row"><button type="button" data-kb="emojiSearch">⌨️ Keyboard</button></div>
+  <p id="noEmoji" hidden>No match. Try another word.</p>
   <div id="emojis"></div>
   <label>Points<input id="pts" type="number" min="1" value="1"></label>
   <label>Who<select id="who"></select></label>
@@ -449,22 +453,56 @@ const EMOJIS = {
   "Bathroom and self-care": "🪥 🦷 🚿 🛁 🚽 🧼 🧴 🪮 💊 😴",
   "Cleaning": "🧹 🧽 🪣 🗑️ ♻️ 🧻 ✨ 🧤 🛋️ 🚪",
   "Kitchen and meals": "🍽️ 🥣 🍳 🥪 🍎 🥦 🥛 🧃 🛒 🧊",
-  "Pets": "🐶 🐱 🐠 🐹 🐰 🐦 🐢 🐔 🐴 🦴",
+  "Pets and farm": "🐶 🐱 🐠 🐹 🐰 🐦 🐢 🐔 🐴 🦴 🐄 🐷",
   "Outdoors": "🪴 🌷 🍂 🌱 🚗 🚲 📬 ❄️ ☀️ 💧",
   "School and learning": "🎒 📚 ✏️ 📝 🔢 🔬 💻 🖍️ 📖 🗓️",
   "Activities and more": "🎹 🎸 🎨 ⚽ 🏀 🏊 🙏 🤝 ⏰ ⭐"
 };
+// search words for each emoji, in the same order as above
+const WORDS = {
+  "Bedroom and laundry": "bed sleep,teddy bear toys,shirt clothes,pants jeans,socks,shoes sneakers,laundry basket,coat jacket,window,puzzle games",
+  "Bathroom and self-care": "toothbrush brush teeth,tooth,shower,bath tub,toilet,soap wash hands,lotion bottle,comb hair,pill medicine vitamins,sleep bedtime nap",
+  "Cleaning": "broom sweep,sponge scrub dishes,bucket mop,trash garbage bin,recycle,toilet paper,sparkle clean tidy,gloves,couch sofa living room,door",
+  "Kitchen and meals": "plate fork table dinner,bowl cereal breakfast,cook pan egg,sandwich lunch,apple fruit snack,broccoli vegetable,milk drink,juice box,shopping cart groceries,ice freezer",
+  "Pets and farm": "dog puppy,cat kitten litter,fish tank,hamster,rabbit bunny,bird,turtle,chicken hen eggs,horse pony,bone treat,cow cattle milk,pig hog",
+  "Outdoors": "plant pot,flower garden,leaves rake,seedling weeds,car wash,bike bicycle,mail mailbox,snow shovel,sun,water drop",
+  "School and learning": "backpack school,books reading,pencil homework,paper notes writing,numbers math,microscope science,computer laptop,crayon coloring,open book read,calendar",
+  "Activities and more": "piano music practice,guitar music,art paint,soccer ball sport,basketball sport,swim,pray prayer,help handshake,alarm clock time,star"
+};
+const searchable = [];
 for(const [group, icons] of Object.entries(EMOJIS)){
   const row = el("div"); row.className = "row";
-  icons.split(" ").forEach(e => row.append(mini(e, () => $("emoji").value = e)));
-  $("emojis").append(el("p", group), row);
+  const words = WORDS[group].split(","), title = el("p", group);
+  const buttons = icons.split(" ").map((e,i) => {
+    const b = mini(e, () => $("emoji").value = e);
+    b.title = words[i]; b.setAttribute("aria-label", words[i]); row.append(b);
+    return [b, (e + " " + words[i] + " " + group).toLowerCase()];
+  });
+  searchable.push({title, row, buttons});
+  $("emojis").append(title, row);
 }
+function searchEmojis(){
+  const q = $("emojiSearch").value.trim().toLowerCase();
+  let found = 0;
+  searchable.forEach(g => {
+    let shown = 0;
+    g.buttons.forEach(([b,text]) => {
+      // match the start of a word, so "cat" finds cats and not other words containing it
+      const hit = !q || (" " + text).includes(" " + q);
+      b.hidden = !hit; if(hit) shown++;
+    });
+    g.title.hidden = g.row.hidden = !shown; found += shown;
+  });
+  $("noEmoji").hidden = found > 0;
+}
+$("emojiSearch").addEventListener("input", searchEmojis);
 ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].forEach(d => {
   const b = mini(d, () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"));
   b.setAttribute("aria-pressed", false); $("days").append(b);
 });
 
 function fill(c){
+  $("emojiSearch").value = ""; searchEmojis();
   editing = c ? c.id : null;
   $("formTitle").textContent = c ? "Change chore" : "Add a chore";
   $("task").value = c ? c.task : ""; $("emoji").value = c ? c.emoji || "" : "";
@@ -639,18 +677,19 @@ $("reqSend").onclick = async () => {
 
 // ----- On-screen keyboard -----
 let target = null, caps = false;
+const typedKey = () => target.dispatchEvent(new Event("input", {bubbles:true}));
 function drawKeys(){
   $("kb").textContent = "";
   ["1234567890","qwertyuiop","asdfghjkl","zxcvbnm"].forEach(keys => {
     const row = el("div"); row.className = "row";
     [...keys].forEach(k => { const c = caps ? k.toUpperCase() : k;
-      row.append(mini(c, () => { if(target.value.length < (target.maxLength > 0 ? target.maxLength : 99)) target.value += c; })); });
+      row.append(mini(c, () => { if(target.value.length < (target.maxLength > 0 ? target.maxLength : 99)) target.value += c; typedKey(); })); });
     $("kb").append(row);
   });
   const row = el("div"); row.className = "row";
   row.append(mini("⇧", () => { caps = !caps; drawKeys(); }),
-    mini("Space", () => target.value += " "),
-    mini("⌫", () => target.value = target.value.slice(0,-1)),
+    mini("Space", () => { target.value += " "; typedKey(); }),
+    mini("⌫", () => { target.value = target.value.slice(0,-1); typedKey(); }),
     mini("Done", () => $("kb").hidden = true));
   $("kb").append(row);
 }

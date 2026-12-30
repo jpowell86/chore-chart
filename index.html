@@ -29,7 +29,10 @@ input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inher
 #histToggle{width:auto}
 .panel{background:var(--card);border-radius:18px;padding:12px;margin-top:12px}
 button small{display:block;font-size:14px;opacity:.85}
-#themeToggle{width:auto;margin-top:12px}
+#themeToggle,#reqToggle{width:auto;margin-top:12px}
+h3{margin:14px 0 4px;font-size:17px}
+.late{color:#e8590c}
+#reqAmount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -44,8 +47,18 @@ button small{display:block;font-size:14px;opacity:.85}
 <div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
 <button id="histToggle" type="button">📜 Points history</button>
 <button id="themeToggle" type="button"></button>
-<div id="upcoming" class="panel" hidden></div>
 <div id="history" class="panel" hidden></div>
+<button id="reqToggle" type="button">🎁 Request a reward</button>
+<div id="requests" class="panel" hidden>
+  <h2>Request a reward</h2>
+  <div class="row" id="reqKid"></div>
+  <div class="row"><button type="button" data-rstep="-5">−5</button><button type="button" data-rstep="-1">−1</button><output id="reqAmount">1</output><button type="button" data-rstep="1">+1</button><button type="button" data-rstep="5">+5</button></div>
+  <div class="row" id="reqIdeas"></div>
+  <label>What would you like?<input id="reqNote" maxlength="60"></label>
+  <div class="row"><button type="button" data-kb="reqNote">⌨️ Keyboard</button><button id="reqSend" type="button">Send request</button></div>
+  <p id="reqMsg" role="status"></p>
+  <div id="reqList"></div>
+</div>
 <div id="kb" class="panel" hidden></div>
 <div id="editor" hidden>
   <h2 id="kidTitle">Add a child</h2>
@@ -173,7 +186,8 @@ function start(){
 
 async function write(path, value){
   if(!ready){ status("Still connecting, try again in a moment."); return false; }
-  const who = /^\/(list|ledger|kids)\//.test(path) ? parent : family;
+  // kids can create reward requests; only a parent can remove them
+  const who = /^\/(list|ledger|kids)\//.test(path) || (path.startsWith("/requests/") && !value) ? parent : family;
   if(!who){ status("Unlock the editor first."); return false; }
   let ok = false;
   try{
@@ -259,13 +273,67 @@ function nextText(c){
   return (notStarted(c) ? "Starts: " : "Next: ") + (dayKey(d) === dayKey(t) ? "tomorrow" :
     d.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"}));
 }
-function renderUpcoming(chores){
-  const box = $("upcoming"), list = chores.filter(c => !due(c) && nextDate(c))
-    .sort((a,b) => nextDate(a) - nextDate(b));
-  box.textContent = ""; box.hidden = !list.length;
-  box.append(el("h2", "Coming up"));
-  list.forEach(c => box.append(el("p", (c.emoji || "") + " " + c.task + ", " +
-    (c.who === "shared" ? "shared" : nameOf(c.who)) + ". " + nextText(c))));
+// What was missed. "items" are the dates a parent can approve as made up
+function missed(c){
+  const none = {text:"", items:[]};
+  const made = ledger().filter(e => e.chore === c.id);  // already approved
+  const f = freqOf(c), d = new Date(), today = dayKey(d);
+  // chores start on their start date, or the day they were added
+  const start = c.from || dayKey(new Date(Number(c.id.slice(1)) || Date.now()));
+  const short = x => x.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"});
+  if(f === "once"){
+    const [y,m,day] = start.split("-").map(Number);
+    return !done(c) && start < today ? {text:"Past due since " + short(new Date(y,m-1,day)), items:[]} : none;
+  }
+  if(f === "weekly" || f === "fortnight" || f === "monthly"){
+    const now = period(f, today);
+    while(period(f, dayKey(d)) === now) d.setDate(d.getDate() - 1);
+    const last = period(f, dayKey(d));
+    if(dayKey(d) < start || made.some(e => period(f,e.date) === last)) return none;
+    if(Object.keys(data).some(k => isDay(k) && data[k][c.id] && period(f,k) === last)) return none;
+    const label = {weekly:"last week", fortnight:"last 2-week period", monthly:"last month"}[f];
+    return {text:"Missed " + label, items:[{date:dayKey(d), label}]};
+  }
+  const items = [];
+  for(let i = 0; i < 7; i++){
+    d.setDate(d.getDate() - 1);
+    const k = dayKey(d);
+    if(k < start) break;
+    const scheduled = f === "days" ? (c.days || []).includes(d.getDay()) : f !== "alternate" || isOnDay(c, d);
+    if(scheduled && !(data[k] || {})[c.id] && !made.some(e => e.date === k))
+      items.unshift({date:k, label:d.toLocaleDateString(undefined, {weekday:"short"})});
+  }
+  return items.length ? {text:"Missed " + items.map(i => i.label).join(", "), items} : none;
+}
+async function approve(c, item, kid, button){
+  button.disabled = true;
+  await write("/ledger/r" + Date.now(), {kid, delta:c.pts, time:Date.now(), chore:c.id, date:item.date,
+    note:"Made up: " + c.task + " (" + item.label + ")"});
+  button.disabled = false;
+}
+function addMissed(card, chores){
+  const list = chores.map(c => [c, missed(c)]).filter(x => x[1].text);
+  if(!list.length) return;
+  const h = el("h3", "⚠️ Missed or past due"); h.className = "late"; card.append(h);
+  list.forEach(([c,m]) => {
+    card.append(el("p", (c.emoji || "") + " " + c.task + ". " + m.text));
+    if(!parent) return;
+    // shared chores: the parent picks who made it up
+    const who = c.who === "shared" ? kids() : kids().filter(k => isKid(k, c.who));
+    m.items.forEach(item => who.forEach(k => {
+      const b = el("button", "✓ Approve " + item.label + (c.who === "shared" ? " for " + k.name : "") + " (+" + c.pts + ")");
+      b.type = "button"; b.onclick = () => approve(c, item, k.id, b);
+      card.append(b);
+    }));
+  });
+}
+
+// Adds a "Coming up" list to the bottom of a card
+function addUpcoming(card, chores){
+  const list = chores.filter(c => !due(c) && nextDate(c)).sort((a,b) => nextDate(a) - nextDate(b));
+  if(!list.length) return;
+  card.append(el("h3", "Coming up"));
+  list.forEach(c => card.append(el("p", (c.emoji || "") + " " + c.task + " (+" + c.pts + "). " + nextText(c))));
 }
 
 function choreButton(chore, id, color, kidName){
@@ -302,6 +370,8 @@ function render(){
               sum(today.filter(r => isKid(kid, r.kid))) + " today)"));
     chores.filter(c => isKid(kid, c.who) && due(c)).forEach(c =>
       card.append(choreButton(c, c.id, kid.color, kid.id)));
+    addMissed(card, chores.filter(c => isKid(kid, c.who)));
+    addUpcoming(card, chores.filter(c => isKid(kid, c.who)));
     board.append(card);
   });
 
@@ -317,10 +387,12 @@ function render(){
       card.append(b);
     });
   });
+  addMissed(card, chores.filter(c => c.who === "shared"));
+  addUpcoming(card, chores.filter(c => c.who === "shared"));
   board.append(card);
   renderList(chores);
   renderHistory();
-  renderUpcoming(chores);
+  renderRequests();
   renderKids();
 }
 
@@ -460,6 +532,54 @@ $("kidSave").onclick = async () => {
   fillKid(); $("kidMsg").textContent = "Saved.";
 };
 
+// ----- Reward requests -----
+let reqKid = null, reqAmount = 1;
+const pending = () => Object.entries(data.requests || {}).map(([id,r]) => ({id, ...r}))
+  .filter(r => !ledger().some(e => e.req === r.id)).sort((a,b) => a.time - b.time);
+const reqSay = t => $("reqMsg").textContent = t;
+
+async function approveRequest(r, button){
+  if(r.pts > balance(r.kid)){ reqSay(nameOf(r.kid) + " doesn’t have enough points."); return; }
+  button.disabled = true;
+  if(await write("/ledger/r" + Date.now(), {kid:r.kid, delta:-r.pts, note:r.note, time:Date.now(), req:r.id}))
+    await write("/requests/" + r.id, null);
+  button.disabled = false;
+}
+function renderRequests(){
+  if(!kids().some(k => k.id === reqKid)) reqKid = (kids()[0] || {}).id;
+  choose("reqKid", kids().map(k => [k.id, k.name + " (" + balance(k.id) + ")"]), reqKid, v => { reqKid = v; renderRequests(); });
+  $("reqAmount").textContent = reqAmount;
+  const list = pending(), box = $("reqList"); box.textContent = "";
+  $("reqToggle").textContent = "🎁 Request a reward" + (list.length ? " (" + list.length + " waiting)" : "");
+  if(list.length) box.append(el("h3", "Waiting for a parent"));
+  list.forEach(r => {
+    const row = el("div"); row.className = "row";
+    row.append(el("p", nameOf(r.kid) + ": " + r.note + " (" + r.pts + " points)"));
+    if(parent){
+      const yes = mini("✓ Approve", () => approveRequest(r, yes));
+      row.append(yes, mini("✕ Decline", () => write("/requests/" + r.id, null)));
+    }
+    box.append(row);
+  });
+}
+$("reqToggle").onclick = () => { $("requests").hidden = !$("requests").hidden; $("kb").hidden = true; };
+document.querySelectorAll("[data-rstep]").forEach(b => b.onclick = () => {
+  reqAmount = Math.max(1, reqAmount + Number(b.dataset.rstep)); $("reqAmount").textContent = reqAmount;
+});
+["🍦 Ice cream","📱 Screen time","🎬 Movie night","🧸 Toy","💵 Pocket money","🌙 Late bedtime"].forEach(t =>
+  $("reqIdeas").append(mini(t, () => $("reqNote").value = t)));
+$("reqSend").onclick = async () => {
+  const note = $("reqNote").value.trim();
+  if(!reqKid || !note){ reqSay("Pick your name and say what you’d like."); return; }
+  const free = balance(reqKid) - pending().filter(r => r.kid === reqKid).reduce((t,r) => t + r.pts, 0);
+  if(reqAmount > free){ reqSay("You have " + free + " points free to use."); return; }
+  $("reqSend").disabled = true;
+  if(await write("/requests/q" + Date.now(), {kid:reqKid, pts:reqAmount, note, time:Date.now()})){
+    $("reqNote").value = ""; reqAmount = 1; renderRequests(); reqSay("Sent! Ask a parent to approve it.");
+  }
+  $("reqSend").disabled = false;
+};
+
 // ----- On-screen keyboard -----
 let target = null, caps = false;
 function drawKeys(){
@@ -513,6 +633,10 @@ $("parentGo").onclick = async () => {
   $("parentPw").value = ""; $("lock").hidden = true; $("editor").hidden = false;
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
 };
+// Enter submits either password
+[["parentPw","parentGo"],["familyPw","familyGo"]].forEach(([field,button]) =>
+  $(field).addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); $(button).click(); } }));
+["click"].forEach(t => $("board").addEventListener(t, () => { if(parent) stayOpen(); }));
 $("familyGo").onclick = () => familySignIn($("familyPw").value);
 ["click","input"].forEach(t => $("kb").addEventListener(t, stayOpen));
 ["click","input"].forEach(t => $("editor").addEventListener(t, stayOpen));

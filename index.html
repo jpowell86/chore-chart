@@ -42,6 +42,8 @@ h3{margin:14px 0 4px;font-size:17px}
 dialog{width:min(520px,94vw);max-height:90vh;overflow:auto;padding:14px;border:2px solid #7a8699;border-radius:18px;background:var(--card);color:var(--ink)}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 .row.end{justify-content:flex-end}
+#emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
+#emojis button{min-width:48px;font-size:24px}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -106,7 +108,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <h2 id="formTitle">Add a chore</h2>
   <label>Chore name<input id="task" maxlength="40"></label>
   <label>Emoji (tap one or type your own)<input id="emoji" maxlength="8"></label>
-  <div class="row" id="emojis"></div>
+  <div id="emojis"></div>
   <label>Points<input id="pts" type="number" min="1" value="1"></label>
   <label>Who<select id="who"></select></label>
   <label>How often<select id="freq">
@@ -442,8 +444,21 @@ const $ = id => document.getElementById(id);
 let editing = null, removing = null;
 const mini = (text, fn) => { const b = el("button", text); b.type = "button"; b.onclick = fn; return b; };
 
-["🛏️","🪥","🐶","🐱","🐠","🍽️","🗑️","🧹","🧺","👕","🧸","📚","🎒","🪴","🚿","🚗"].forEach(e =>
-  $("emojis").append(mini(e, () => $("emoji").value = e)));
+const EMOJIS = {
+  "Bedroom and laundry": "🛏️ 🧸 👕 👖 🧦 👟 🧺 🧥 🪟 🧩",
+  "Bathroom and self-care": "🪥 🦷 🚿 🛁 🚽 🧼 🧴 🪮 💊 😴",
+  "Cleaning": "🧹 🧽 🪣 🗑️ ♻️ 🧻 ✨ 🧤 🛋️ 🚪",
+  "Kitchen and meals": "🍽️ 🥣 🍳 🥪 🍎 🥦 🥛 🧃 🛒 🧊",
+  "Pets": "🐶 🐱 🐠 🐹 🐰 🐦 🐢 🐔 🐴 🦴",
+  "Outdoors": "🪴 🌷 🍂 🌱 🚗 🚲 📬 ❄️ ☀️ 💧",
+  "School and learning": "🎒 📚 ✏️ 📝 🔢 🔬 💻 🖍️ 📖 🗓️",
+  "Activities and more": "🎹 🎸 🎨 ⚽ 🏀 🏊 🙏 🤝 ⏰ ⭐"
+};
+for(const [group, icons] of Object.entries(EMOJIS)){
+  const row = el("div"); row.className = "row";
+  icons.split(" ").forEach(e => row.append(mini(e, () => $("emoji").value = e)));
+  $("emojis").append(el("p", group), row);
+}
 ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].forEach(d => {
   const b = mini(d, () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"));
   b.setAttribute("aria-pressed", false); $("days").append(b);

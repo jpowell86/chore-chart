@@ -179,7 +179,7 @@ button:disabled{opacity:.3}
   </dialog>
 </div>
 <script>
-const VERSION = 4;  // raise by 1 with every change so open devices reload
+const VERSION = 5;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -545,9 +545,17 @@ async function toggleStep(c, step, kidName){
     else { picking = c.id; render(); }   // shared: choose who gets the points
   }
 }
+const openSteps = new Set();   // groups stay open when the chart redraws
 function withSteps(button, c, color, kidName){
   if(!c.steps) return button;
   const box = el("div"); box.append(button);
+  const open = openSteps.has(c.id);
+  const head = el("button", (open ? "▼ Hide" : "▶ Show") + " steps (" + stepsDone(c) + " of " + c.steps.length + ")");
+  head.type = "button"; head.className = "step"; head.setAttribute("aria-expanded", open);
+  head.style.setProperty("--c", color);
+  head.onclick = () => { if(!openSteps.delete(c.id)) openSteps.add(c.id); render(); };
+  box.append(head);
+  if(!open) return box;
   c.steps.forEach(step => {
     const on = !!ticked(c)[step.id];
     const b = el("button", (on ? "☑ " : "☐ ") + step.text); b.type = "button"; b.className = "step";
@@ -565,10 +573,10 @@ function choreButton(chore, id, color, kidName){
   b.style.setProperty("--c", owner ? owner.color : color);
   if(rec) b.className = "done";
   const label = el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && !kidName ? " (" + nameOf(rec.kid) + ")" : ""));
-  label.append(el("small", [chore.steps && !rec ? stepsDone(chore) + " of " + chore.steps.length + " steps" : "", nextText(chore)].filter(Boolean).join(" · ")));
+  label.append(el("small", nextText(chore)));
   b.append(label, el("span", "+" + chore.pts));
   b.onclick = () => {
-    if(!rec && chore.steps && stepsDone(chore) < chore.steps.length){ status("Tick all the steps first."); return; }
+    if(!rec && chore.steps && stepsDone(chore) < chore.steps.length){ openSteps.add(chore.id); render(); return; }
     if(me && rec && !isKid(kids().find(k => k.id === mineId()) || {}, rec.kid)) return;
     if(rec) write("/" + rec.day + "/" + id, null);
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});

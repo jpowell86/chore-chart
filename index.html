@@ -166,15 +166,14 @@ button:disabled{opacity:.3}
 </div>
 <script>
 // ===== SETTINGS: EDIT THESE =====
-const DB_URL = "";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
-const SECRET = "change-me-to-a-long-random-word";
-
-const API_KEY = "";  // Firebase Project settings > Web API key
-const FAMILY_EMAIL = "family@example.com";
-const PARENT_EMAIL = "parent@example.com";
+const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
+const SECRET = "ishotamaninreno";
+const API_KEY = "AIzaSyBAyHbP-Sy9AGhbxg82OQ64PFSKREHpgx8";  // Firebase Project settings > Web API key
+const FAMILY_EMAIL = "PowellFamily@powellfamily.net";
+const PARENT_EMAIL = "Powellparents@powellfamily.net";
 // Never type either password into this file
 // Kids and chores are added on screen and stored only in the database.
-// ================================
+// =============
 
 const URL_ = DB_URL.replace(/\/$/,"") + "/chores/" + SECRET;
 let data = {}, picking = null, ready = false;

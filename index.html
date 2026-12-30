@@ -46,6 +46,11 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
 main button{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#reorder{width:auto;margin:0 0 10px}
+.sortRow{display:flex;gap:4px}
+.sortRow button:first-child{flex:1;min-width:0}
+.sortRow button+button{width:48px;flex:none;justify-content:center;padding:0}
+button:disabled{opacity:.3}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -56,6 +61,7 @@ main button{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
+<div class="row"><button id="reorder" type="button">↕️ Reorder chores</button></div>
 <main id="board"></main>
 <button id="toggle" type="button">🔒 Edit chores</button>
 <div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
@@ -393,17 +399,38 @@ const sortedChores = () => Object.entries(data.list || {}).map(([id,c]) => ({id,
 const columnOf = c => c.who === "shared" ? "shared" : (kids().find(k => isKid(k, c.who)) || {id:c.who}).id;
 const column = c => sortedChores().filter(x => columnOf(x) === columnOf(c));
 
-async function moveChore(id, step){
+async function moveChore(id, step, visible = () => true){
   const chore = sortedChores().find(c => c.id === id);
   if(!chore) return;
-  const group = column(chore), from = group.findIndex(c => c.id === id), to = from + step;
-  if(to < 0 || to >= group.length) return;
-  group.splice(to, 0, group.splice(from, 1)[0]);
+  const group = column(chore), shown = group.filter(c => c.id === id || visible(c));
+  const other = shown[shown.findIndex(c => c.id === id) + step];
+  if(!other) return;
+  const from = group.findIndex(c => c.id === id), to = group.findIndex(c => c.id === other.id);
+  [group[from], group[to]] = [group[to], group[from]];
   const list = {...data.list};
   group.forEach((c,i) => list[c.id] = {...list[c.id], order:i+1});
   await write("/list", list);   // one save, so the order can't end up half changed
 }
 
+// ----- Reorder directly on the chart (parents only) -----
+let reordering = false, pendingReorder = false;
+function chartChore(c, color, kidName){
+  const button = choreButton(c, c.id, color, kidName);
+  if(!reordering || !parent) return button;
+  const shown = column(c).filter(due), i = shown.findIndex(x => x.id === c.id);
+  const row = el("div"); row.className = "sortRow";
+  button.onclick = button.onpointerdown = null;   // no check-offs while reordering
+  const arrow = (text, step, label) => {
+    const b = el("button", text); b.type = "button"; b.setAttribute("aria-label", "Move " + c.task + " " + label);
+    b.disabled = !shown[i + step]; b.onclick = () => moveChore(c.id, step, due); return b;
+  };
+  row.append(button, arrow("▲", -1, "up"), arrow("▼", 1, "down"));
+  return row;
+}
+function setReorder(on){
+  reordering = on; picking = null;
+  $("reorder").textContent = on ? "✓ Done reordering" : "↕️ Reorder chores";
+}
 // ----- Long press a chore to edit it -----
 let pendingEdit = null;
 function editChore(id){
@@ -464,7 +491,7 @@ function render(){
       el("p", "⭐ " + balance(kid.id) + " points (" +
               sum(today.filter(r => isKid(kid, r.kid))) + " today)"));
     chores.filter(c => isKid(kid, c.who) && due(c)).forEach(c =>
-      card.append(choreButton(c, c.id, kid.color, kid.id)));
+      card.append(chartChore(c, kid.color, kid.id)));
     addMissed(card, chores.filter(c => isKid(kid, c.who)));
     addUpcoming(card, chores.filter(c => isKid(kid, c.who)));
     board.append(card);
@@ -474,7 +501,7 @@ function render(){
   card.append(el("h2","Shared chores"), el("p","Tap one, then tap your name"));
   chores.filter(c => c.who === "shared" && due(c)).forEach(c => {
     const id = c.id;
-    card.append(choreButton(c, id, "#7a8699"));
+    card.append(chartChore(c, "#7a8699"));
     if(picking === id && !done(c)) kids().forEach(kid => {
       const b = el("button", kid.name); b.type = "button"; b.className = "who";
       b.style.setProperty("--c", kid.color);
@@ -820,7 +847,7 @@ Object.entries(resets).forEach(([id,reset]) => $(id).addEventListener("close", (
 let idle;
 function lock(){
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
-  clearTimeout(idle); parent = null; pendingEdit = null; removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
+  clearTimeout(idle); parent = null; pendingEdit = null; pendingReorder = false; setReorder(false); removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
   $("parentPw").value = "";
   $("editor").hidden = $("lock").hidden = true;
   $("toggle").textContent = "🔒 Edit chores";
@@ -834,6 +861,7 @@ $("parentGo").onclick = async () => {
   $("parentPw").value = ""; $("lock").hidden = true; $("editor").hidden = false;
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
   if(pendingEdit){ const id = pendingEdit; pendingEdit = null; editChore(id); }
+  if(pendingReorder){ pendingReorder = false; setReorder(true); render(); }
 };
 // Enter submits either password
 [["parentPw","parentGo"],["familyPw","familyGo"]].forEach(([field,button]) =>
@@ -867,6 +895,15 @@ $("saveChore").onclick = async () => {
     chore.days = days;
   }
   if(await write("/list/" + (editing || "c" + Date.now()), chore)) fill();
+};
+
+$("reorder").onclick = () => {
+  if(reordering){ lock(); return; }
+  if(!parent){
+    pendingReorder = true; $("pinMsg").textContent = "Parent password to reorder chores";
+    $("lock").hidden = false; $("lock").scrollIntoView(); stayOpen(); return;
+  }
+  setReorder(true); render();
 };
 
 drawAdjust();

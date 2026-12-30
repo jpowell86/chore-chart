@@ -44,6 +44,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+main button.link{display:inline-block;width:auto;min-height:36px;margin:0;padding:4px 0;border:0;border-radius:0;background:none;color:var(--ink);font-size:17px;text-decoration:underline;text-underline-offset:4px}
 main button{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .sortRow{display:flex;gap:4px}
 .sortRow button:first-child{flex:1;min-width:0}
@@ -488,7 +489,7 @@ function render(){
     const waiting = pending().filter(r => r.kid === kid.id).length;
     const total = el("button", "⭐ " + balance(kid.id) + " points (" +
       sum(today.filter(r => isKid(kid, r.kid))) + " today) 🎁" + (waiting ? " " + waiting + " waiting" : ""));
-    total.type = "button"; total.onclick = () => openRequest(kid.id);
+    total.type = "button"; total.className = "link"; total.onclick = () => openRequest(kid.id);
     card.append(el("h2", kid.name), total);
     chores.filter(c => isKid(kid, c.who) && due(c)).forEach(c =>
       card.append(chartChore(c, kid.color, kid.id)));

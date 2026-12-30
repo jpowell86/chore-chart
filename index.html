@@ -39,6 +39,9 @@ header{align-items:center;flex-wrap:wrap}
 h3{margin:14px 0 4px;font-size:17px}
 .late{color:#e8590c}
 #reqAmount{min-width:70px;text-align:center;font-size:32px;align-self:center}
+dialog{width:min(520px,94vw);max-height:90vh;overflow:auto;padding:14px;border:2px solid #7a8699;border-radius:18px;background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+.row.end{justify-content:flex-end}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -66,7 +69,29 @@ h3{margin:14px 0 4px;font-size:17px}
   <div id="reqList"></div>
 </div>
 <div id="kb" class="panel" hidden></div>
-<div id="editor" hidden>
+<div id="editor" class="panel" hidden>
+  <h2>Parent menu</h2>
+  <div class="row">
+    <button type="button" data-open="kidDialog">👧 Kids</button>
+    <button type="button" data-open="choreDialog">🧹 Chores</button>
+    <button type="button" data-open="pointsDialog">⭐ Points</button>
+    <button type="button" data-open="overDialog">✏️ Override</button>
+  </div>
+  <dialog id="overDialog">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
+  <h2>Set point total</h2>
+  <div class="row" id="overKid"></div>
+  <p id="overNow"></p>
+  <label>New total<input id="overTotal" inputmode="numeric" maxlength="5"></label>
+  <div class="row"><button type="button" data-ostep="-5">−5</button><button type="button" data-ostep="-1">−1</button><button type="button" data-ostep="1">+1</button><button type="button" data-ostep="5">+5</button><button type="button" data-kb="overTotal">⌨️ Keyboard</button></div>
+  <label>Reason (optional)<input id="overNote" maxlength="60"></label>
+  <div class="row"><button type="button" data-kb="overNote">⌨️ Keyboard</button><button id="overSave" type="button">Save new total</button></div>
+  <p id="overMsg" role="status"></p>
+  </dialog>
+  <dialog id="kidDialog">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
   <h2 id="kidTitle">Add a child</h2>
   <label>Name or nickname<input id="kidName" maxlength="20"></label>
   <div class="row"><button type="button" data-kb="kidName">⌨️ Keyboard</button></div>
@@ -74,14 +99,10 @@ h3{margin:14px 0 4px;font-size:17px}
   <div class="row"><button id="kidSave" type="button">Save child</button><button id="kidClear" type="button">Clear</button></div>
   <p id="kidMsg" role="status"></p>
   <div id="kidList"></div>
-  <h2>Redeem or add points</h2>
-  <div class="row" id="adjKid"></div>
-  <div class="row" id="adjMode"></div>
-  <div class="row"><button type="button" data-step="-5">−5</button><button type="button" data-step="-1">−1</button><output id="amount">1</output><button type="button" data-step="1">+1</button><button type="button" data-step="5">+5</button></div>
-  <div class="row" id="ideas"></div>
-  <label>Description<input id="note" maxlength="60"></label>
-  <div class="row"><button type="button" data-kb="note">⌨️ Keyboard</button><button id="adjSave" type="button">Save points</button></div>
-  <p id="adjMsg" role="status"></p>
+  </dialog>
+  <dialog id="choreDialog">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
   <h2 id="formTitle">Add a chore</h2>
   <label>Chore name<input id="task" maxlength="40"></label>
   <label>Emoji (tap one or type your own)<input id="emoji" maxlength="8"></label>
@@ -101,6 +122,19 @@ h3{margin:14px 0 4px;font-size:17px}
   <label>Start date (optional)<input id="from" type="date"></label>
   <div class="row"><button id="saveChore" type="button">Save chore</button><button id="cancel" type="button">Clear</button></div>
   <div id="list"></div>
+  </dialog>
+  <dialog id="pointsDialog">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
+  <h2>Redeem or add points</h2>
+  <div class="row" id="adjKid"></div>
+  <div class="row" id="adjMode"></div>
+  <div class="row"><button type="button" data-step="-5">−5</button><button type="button" data-step="-1">−1</button><output id="amount">1</output><button type="button" data-step="1">+1</button><button type="button" data-step="5">+5</button></div>
+  <div class="row" id="ideas"></div>
+  <label>Description<input id="note" maxlength="60"></label>
+  <div class="row"><button type="button" data-kb="note">⌨️ Keyboard</button><button id="adjSave" type="button">Save points</button></div>
+  <p id="adjMsg" role="status"></p>
+  </dialog>
 </div>
 <script>
 // ===== SETTINGS: EDIT THESE =====
@@ -118,7 +152,8 @@ let data = {}, picking = null, ready = false;
 const pad = n => String(n).padStart(2,"0");
 const dayKey = d => d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
 const clean = s => s.replace(/[.#$\[\]\/]/g,"-");
-const status = t => document.getElementById("status").textContent = t;
+const status = t => { document.getElementById("status").textContent = t;
+  document.querySelectorAll(".dlgStatus").forEach(p => p.textContent = t); };
 const el = (tag, text) => { const e = document.createElement(tag); if(text) e.textContent = text; return e; };
 
 // Apply a live update from the database to our local copy
@@ -524,6 +559,7 @@ function renderKids(){
     $("kidList").append(row);
   });
   drawAdjust();
+  drawOver();
 }
 $("kidClear").onclick = () => fillKid();
 $("kidSave").onclick = async () => {
@@ -622,9 +658,42 @@ $("themeToggle").onclick = () => {
   themeLabel();
 };
 
+// ----- Manual point override -----
+let overKid = null;
+const overSay = t => $("overMsg").textContent = t;
+function drawOver(){
+  if(!kids().some(k => k.id === overKid)) overKid = (kids()[0] || {}).id;
+  choose("overKid", kids().map(k => [k.id,k.name]), overKid, v => { overKid = v; resetOver(); });
+  $("overNow").textContent = overKid ? "Current total: " + balance(overKid) + " points" : "Add a child first.";
+}
+function resetOver(){
+  drawOver(); $("overTotal").value = overKid ? balance(overKid) : 0; $("overNote").value = ""; overSay("");
+}
+document.querySelectorAll("[data-ostep]").forEach(b => b.onclick = () => {
+  $("overTotal").value = Math.max(0, (parseInt($("overTotal").value) || 0) + Number(b.dataset.ostep));
+});
+$("overSave").onclick = async () => {
+  const text = $("overTotal").value.trim(), reason = $("overNote").value.trim();
+  if(!overKid || !/^\d+$/.test(text)){ overSay("Enter a whole number, 0 or more."); return; }
+  const delta = Number(text) - balance(overKid);
+  if(!delta){ overSay("That is already the total."); return; }
+  $("overSave").disabled = true;
+  const note = "Manual override to " + Number(text) + (reason ? ": " + reason : "");
+  if(await write("/ledger/r" + Date.now(), {kid:overKid, delta, note, time:Date.now()})){ resetOver(); overSay("Saved."); }
+  $("overSave").disabled = false;
+};
+
+// ----- Parent dialogs -----
+document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => { status(""); if(b.dataset.open === "overDialog") resetOver(); $(b.dataset.open).showModal(); });
+document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
+// closing a dialog clears its unfinished form
+const resets = {kidDialog:() => { fillKid(); $("kidMsg").textContent = ""; }, choreDialog:() => fill(), pointsDialog:() => resetAdjust(), overDialog:() => resetOver()};
+Object.entries(resets).forEach(([id,reset]) => $(id).addEventListener("close", () => { reset(); $("kb").hidden = true; }));
+
 // ----- Child lock -----
 let idle;
 function lock(){
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
   clearTimeout(idle); parent = null; removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
   $("parentPw").value = "";
   $("editor").hidden = $("lock").hidden = true;

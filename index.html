@@ -6,7 +6,8 @@
 <title>Chore chart</title>
 <style>
 :root{--bg:#eef3f8;--card:#fff;--ink:#17263a;--muted:#5d6b7e}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--card:#151c27;--ink:#f2f6fb;--muted:#9aa8bb}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#000;--card:#151c27;--ink:#f2f6fb;--muted:#9aa8bb}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#000;--card:#151c27;--ink:#f2f6fb;--muted:#9aa8bb}
 *{box-sizing:border-box}
 body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font-family:ui-rounded,"Nunito",system-ui,sans-serif}
 header{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px;color:var(--muted)}
@@ -27,6 +28,8 @@ input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inher
 #toggle,#histToggle{margin-top:12px}
 #histToggle{width:auto}
 .panel{background:var(--card);border-radius:18px;padding:12px;margin-top:12px}
+button small{display:block;font-size:14px;opacity:.85}
+#themeToggle{width:auto;margin-top:12px}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -40,6 +43,8 @@ input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inher
 <button id="toggle" type="button">🔒 Edit chores</button>
 <div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
 <button id="histToggle" type="button">📜 Points history</button>
+<button id="themeToggle" type="button"></button>
+<div id="upcoming" class="panel" hidden></div>
 <div id="history" class="panel" hidden></div>
 <div id="kb" class="panel" hidden></div>
 <div id="editor" hidden>
@@ -217,14 +222,42 @@ function due(c){
   return !rec || rec.day === dayKey(new Date());
 }
 
+// The next date this chore comes around again
+function nextDate(c){
+  const f = freqOf(c);
+  if(f === "once") return null;
+  const d = new Date(), now = period(f, dayKey(d));
+  for(let i = 0; i < 62; i++){
+    d.setDate(d.getDate() + 1);
+    if(f === "days" ? (c.days || []).includes(d.getDay()) : period(f, dayKey(d)) !== now) return d;
+  }
+  return null;
+}
+function nextText(c){
+  const d = nextDate(c);
+  if(!d) return "";
+  const t = new Date(); t.setDate(t.getDate() + 1);
+  return "Next: " + (dayKey(d) === dayKey(t) ? "tomorrow" :
+    d.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"}));
+}
+function renderUpcoming(chores){
+  const box = $("upcoming"), list = chores.filter(c => !due(c) && nextDate(c))
+    .sort((a,b) => nextDate(a) - nextDate(b));
+  box.textContent = ""; box.hidden = !list.length;
+  box.append(el("h2", "Coming up"));
+  list.forEach(c => box.append(el("p", (c.emoji || "") + " " + c.task + ", " +
+    (c.who === "shared" ? "shared" : nameOf(c.who)) + ". " + nextText(c))));
+}
+
 function choreButton(chore, id, color, kidName){
   const rec = done(chore);
   const b = el("button"); b.type = "button";
   const owner = rec && kids().find(k => isKid(k, rec.kid));
   b.style.setProperty("--c", owner ? owner.color : color);
   if(rec) b.className = "done";
-  b.append(el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && !kidName ? " (" + nameOf(rec.kid) + ")" : "")),
-           el("span", "+" + chore.pts));
+  const label = el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && !kidName ? " (" + nameOf(rec.kid) + ")" : ""));
+  label.append(el("small", nextText(chore)));
+  b.append(label, el("span", "+" + chore.pts));
   b.onclick = () => {
     if(rec) write("/" + rec.day + "/" + id, null);
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});
@@ -268,6 +301,7 @@ function render(){
   board.append(card);
   renderList(chores);
   renderHistory();
+  renderUpcoming(chores);
   renderKids();
 }
 
@@ -427,6 +461,20 @@ document.querySelectorAll("[data-kb]").forEach(b => b.onclick = () => {
   target = $(b.dataset.kb); drawKeys(); $("kb").hidden = false;
   target.after($("kb"));
 });
+
+// ----- Light and dark mode -----
+const root = document.documentElement;
+const isDark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme:dark)").matches;
+const themeLabel = () => $("themeToggle").textContent = isDark() ? "☀️ Light mode" : "🌙 Dark mode";
+let theme = new URLSearchParams(location.search).get("theme");
+if(!theme) try { theme = localStorage.getItem("chores-theme"); } catch(e) {}
+if(theme === "dark" || theme === "light") root.dataset.theme = theme;
+themeLabel();
+$("themeToggle").onclick = () => {
+  root.dataset.theme = isDark() ? "light" : "dark";
+  try { localStorage.setItem("chores-theme", root.dataset.theme); } catch(e) {}
+  themeLabel();
+};
 
 // ----- Child lock -----
 let idle;

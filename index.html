@@ -45,6 +45,8 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+.row .handle{touch-action:none;cursor:grab;min-width:48px;user-select:none}
+.row.dragging{outline:3px solid #2563c9;border-radius:12px}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -152,7 +154,6 @@ const PARENT_EMAIL = "Powellparents@powellfamily.net";
 // Never type either password into this file
 // Kids and chores are added on screen and stored only in the database.
 // =============
-
 const URL_ = DB_URL.replace(/\/$/,"") + "/chores/" + SECRET;
 let data = {}, picking = null, ready = false;
 const pad = n => String(n).padStart(2,"0");
@@ -406,7 +407,8 @@ function render(){
     now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
   const board = document.getElementById("board"); board.textContent = "";
   const records = Object.keys(data).filter(isDay).flatMap(k => Object.values(data[k]));
-  const chores = Object.entries(data.list || {}).map(([id,c]) => ({id, ...c}));
+  const chores = Object.entries(data.list || {}).map(([id,c]) => ({id, ...c}))
+    .sort((a,b) => (a.order || Number(a.id.slice(1))) - (b.order || Number(b.id.slice(1))));
   const today = Object.values(data[dayKey(now)] || {});
   const sum = list => list.reduce((t,r) => t + r.pts, 0);
 
@@ -512,11 +514,44 @@ function fill(c){
   [...$("days").children].forEach((b,i) => b.setAttribute("aria-pressed", !!(c && c.days && c.days.includes(i))));
 }
 
+let dragging = null;
+function startDrag(e, row){
+  if(dragging) return;
+  e.preventDefault(); dragging = row; row.classList.add("dragging");
+  const id = e.pointerId, box = $("choreDialog");
+  const move = ev => {
+    if(ev.pointerId !== id) return;
+    // move the other rows around the one being held
+    const above = row.previousElementSibling, below = row.nextElementSibling;
+    const middle = x => { const r = x.getBoundingClientRect(); return r.top + r.height/2; };
+    if(above && ev.clientY < middle(above)) row.after(above);
+    else if(below && ev.clientY > middle(below)) row.before(below);
+    const edge = box.getBoundingClientRect();
+    if(ev.clientY < edge.top + 60) box.scrollTop -= 12;
+    if(ev.clientY > edge.bottom - 60) box.scrollTop += 12;
+    stayOpen();
+  };
+  const end = async ev => {
+    if(ev.pointerId !== id) return;
+    document.removeEventListener("pointermove", move);
+    ["pointerup","pointercancel"].forEach(t => document.removeEventListener(t, end));
+    dragging = null; row.classList.remove("dragging");
+    const list = {...data.list};
+    [...$("list").children].forEach((r,i) => { const c = r.dataset.id; if(list[c]) list[c] = {...list[c], order:i+1}; });
+    if(ev.type === "pointerup" && parent) await write("/list", list); else render();
+  };
+  document.addEventListener("pointermove", move);
+  ["pointerup","pointercancel"].forEach(t => document.addEventListener(t, end));
+}
+
 function renderList(chores){
+  if(dragging) return;  // don't rebuild the list mid-drag
   $("list").textContent = "";
   chores.forEach(c => {
-    const row = el("div"); row.className = "row";
-    row.append(el("p", (c.emoji || "") + " " + c.task + ", " + (c.who === "shared" ? "shared" : nameOf(c.who))),
+    const row = el("div"); row.className = "row"; row.dataset.id = c.id;
+    const handle = mini("☰", () => {}); handle.className = "handle"; handle.setAttribute("aria-label", "Drag to reorder " + c.task);
+    handle.onpointerdown = e => startDrag(e, row);
+    row.append(handle, el("p", (c.emoji || "") + " " + c.task + ", " + (c.who === "shared" ? "shared" : nameOf(c.who))),
       mini("Change", () => { fill(c); $("formTitle").scrollIntoView(); }),
       mini(removing === c.id ? "Tap again to remove" : "Remove", () => {
         if(removing !== c.id){ removing = c.id; render(); return; }
@@ -781,6 +816,8 @@ $("saveChore").onclick = async () => {
   const days = [...$("days").children].flatMap((b,i) => b.getAttribute("aria-pressed") === "true" ? [i] : []);
   const chore = {task, emoji:$("emoji").value.trim(), pts:Math.max(1, parseInt($("pts").value) || 1), who:$("who").value};
   chore.freq = $("freq").value;
+  const place = ((data.list || {})[editing] || {}).order;
+  if(place) chore.order = place;
   if($("from").value) chore.from = $("from").value;
   if(chore.freq === "alternate"){
     const before = (data.list || {})[editing];

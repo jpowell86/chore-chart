@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Today’s Chores for the Powell Family</title>
+<title>Chore chart</title>
 <style>
 :root{--bg:#eef3f8;--card:#fff;--ink:#17263a;--muted:#5d6b7e}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#000;--card:#151c27;--ink:#f2f6fb;--muted:#9aa8bb}}
@@ -59,7 +59,7 @@ button:disabled{opacity:.3}
 </style>
 </head>
 <body>
-<header><h1>Today’s Chores for the Powell Family</h1><div class="top">
+<header><h1 id="heading">Today’s Chores</h1><div class="top">
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span><div class="when"><div id="clock"></div><div id="date"></div></div></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
@@ -540,6 +540,9 @@ function choreButton(chore, id, color, kidName){
 
 function render(){
   const now = new Date();
+  // The family name lives only in the database, so it appears after sign-in
+  $("heading").textContent = data.familyName
+    ? "Today’s Chores for the " + data.familyName + " Family" : "Today’s Chores";
     document.getElementById("date").textContent =
     now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
   const board = document.getElementById("board"); board.textContent = "";

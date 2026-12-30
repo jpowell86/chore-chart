@@ -71,6 +71,7 @@ button small{display:block;font-size:14px;opacity:.85}
   <label>Who<select id="who"></select></label>
   <label>How often<select id="freq">
     <option value="daily">Every day</option>
+    <option value="alternate">Every other day</option>
     <option value="days">Certain days of the week</option>
     <option value="weekly">Once a week (any day)</option>
     <option value="fortnight">Once every 2 weeks</option>
@@ -78,6 +79,7 @@ button small{display:block;font-size:14px;opacity:.85}
     <option value="once">One time only</option>
   </select></label>
   <div class="row" id="days" hidden></div>
+  <label>Start date (optional)<input id="from" type="date"></label>
   <div class="row"><button id="saveChore" type="button">Save chore</button><button id="cancel" type="button">Clear</button></div>
   <div id="list"></div>
 </div>
@@ -90,7 +92,7 @@ const FAMILY_EMAIL = "PowellFamily@powellfamily.net";
 const PARENT_EMAIL = "Powellparents@powellfamily.net";
 // Never type either password into this file
 // Kids and chores are added on screen and stored only in the database.
-// ================================
+// =============
 
 const URL_ = DB_URL.replace(/\/$/,"") + "/chores/" + SECRET;
 let data = {}, picking = null, ready = false;
@@ -215,8 +217,17 @@ function done(c){
   const day = Object.keys(data).find(d => isDay(d) && data[d][c.id] && period(f,d) === now);
   return day && {day, ...data[day][c.id]};
 }
+// Every other day, counted from the day the schedule was set
+const dayNum = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+const isOnDay = (c, d) => Math.abs(dayNum(d) - (c.start || 0)) % 2 === 0;
+
+const fromDate = c => { const [y,m,d] = c.from.split("-").map(Number); return new Date(y,m-1,d); };
+const notStarted = c => !!c.from && dayKey(new Date()) < c.from;
+
 function due(c){
+  if(notStarted(c)) return false;
   const f = freqOf(c);
+  if(f === "alternate") return isOnDay(c, new Date());
   if(f === "days") return (c.days || []).includes(new Date().getDay());
   const rec = f === "once" && done(c);
   return !rec || rec.day === dayKey(new Date());
@@ -225,11 +236,19 @@ function due(c){
 // The next date this chore comes around again
 function nextDate(c){
   const f = freqOf(c);
+  if(notStarted(c)){
+    const first = fromDate(c);
+    for(let i = 0; i < 7; i++){
+      if(f === "days" ? (c.days || []).includes(first.getDay()) : f !== "alternate" || isOnDay(c, first)) break;
+      first.setDate(first.getDate() + 1);
+    }
+    return first;
+  }
   if(f === "once") return null;
   const d = new Date(), now = period(f, dayKey(d));
   for(let i = 0; i < 62; i++){
     d.setDate(d.getDate() + 1);
-    if(f === "days" ? (c.days || []).includes(d.getDay()) : period(f, dayKey(d)) !== now) return d;
+    if(f === "alternate" ? isOnDay(c, d) : f === "days" ? (c.days || []).includes(d.getDay()) : period(f, dayKey(d)) !== now) return d;
   }
   return null;
 }
@@ -237,7 +256,7 @@ function nextText(c){
   const d = nextDate(c);
   if(!d) return "";
   const t = new Date(); t.setDate(t.getDate() + 1);
-  return "Next: " + (dayKey(d) === dayKey(t) ? "tomorrow" :
+  return (notStarted(c) ? "Starts: " : "Next: ") + (dayKey(d) === dayKey(t) ? "tomorrow" :
     d.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"}));
 }
 function renderUpcoming(chores){
@@ -322,6 +341,7 @@ function fill(c){
   $("formTitle").textContent = c ? "Change chore" : "Add a chore";
   $("task").value = c ? c.task : ""; $("emoji").value = c ? c.emoji || "" : "";
   $("pts").value = c ? c.pts : 1; if(c) $("who").value = (kids().find(k => isKid(k, c.who)) || {id:"shared"}).id;
+  $("from").value = c && c.from || "";
   $("freq").value = c ? freqOf(c) : "daily"; $("days").hidden = $("freq").value !== "days";
   [...$("days").children].forEach((b,i) => b.setAttribute("aria-pressed", !!(c && c.days && c.days.includes(i))));
 }
@@ -508,6 +528,12 @@ $("saveChore").onclick = async () => {
   const days = [...$("days").children].flatMap((b,i) => b.getAttribute("aria-pressed") === "true" ? [i] : []);
   const chore = {task, emoji:$("emoji").value.trim(), pts:Math.max(1, parseInt($("pts").value) || 1), who:$("who").value};
   chore.freq = $("freq").value;
+  if($("from").value) chore.from = $("from").value;
+  if(chore.freq === "alternate"){
+    const before = (data.list || {})[editing];
+    chore.start = chore.from ? dayNum(fromDate(chore))
+      : before && before.freq === "alternate" ? before.start : dayNum(new Date());
+  }
   if(chore.freq === "days"){
     if(!days.length){ status("Pick at least one day."); return; }
     chore.days = days;

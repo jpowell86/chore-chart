@@ -69,7 +69,12 @@ button:disabled{opacity:.3}
   <p id="ideaMsg" role="status"></p>
 </div>
 <button id="toggle" type="button">🔒 Edit chores</button>
-<div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
+<dialog id="lock">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p id="pinMsg" role="status">Parent password</p>
+  <input id="parentPw" type="password" aria-label="Parent password">
+  <div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div>
+</dialog>
 <button id="histToggle" type="button">📜 Points history</button>
 <dialog id="historyDialog">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
@@ -165,7 +170,7 @@ button:disabled{opacity:.3}
   </dialog>
 </div>
 <script>
-// ===== SETTINGS: EDIT THESE =====
+/// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
 const API_KEY = "AIzaSyBAyHbP-Sy9AGhbxg82OQ64PFSKREHpgx8";  // Firebase Project settings > Web API key
@@ -491,7 +496,7 @@ function editChore(id){
   if(!c) return;
   if(!parent){  // ask for the parent password first
     pendingEdit = id; $("pinMsg").textContent = "Parent password to edit " + c.task;
-    $("lock").hidden = false; $("lock").scrollIntoView(); stayOpen();
+    $("lock").showModal(); stayOpen();
     return;
   }
   status(""); fill(c); $("choreDialog").showModal();
@@ -949,13 +954,19 @@ document.querySelectorAll("[data-close]").forEach(b => b.onclick = () => b.close
 const resets = {kidDialog:() => { fillKid(); $("kidMsg").textContent = ""; }, choreDialog:() => fill(), pointsDialog:() => resetAdjust(), overDialog:() => resetOver()};
 Object.entries(resets).forEach(([id,reset]) => $(id).addEventListener("close", () => { reset(); $("kb").hidden = true; }));
 
+$("lock").addEventListener("close", () => {
+  $("parentPw").value = ""; $("kb").hidden = true;
+  if(!parent){ pendingEdit = null; pendingReorder = false; }
+});
+["click","input"].forEach(t => $("lock").addEventListener(t, () => stayOpen()));
+
 // ----- Child lock -----
 let idle;
 function lock(){
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
   clearTimeout(idle); parent = null; pendingEdit = null; pendingReorder = false; setReorder(false); removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
   $("parentPw").value = "";
-  $("editor").hidden = $("lock").hidden = true;
+  $("editor").hidden = true; $("lock").close();
   $("toggle").textContent = "🔒 Edit chores";
   render();
 }
@@ -964,7 +975,7 @@ $("parentGo").onclick = async () => {
   stayOpen(); $("pinMsg").textContent = "Checking…";
   try{ parent = await signIn(PARENT_EMAIL, $("parentPw").value); }
   catch(e){ $("pinMsg").textContent = "Couldn’t sign in, try again"; return; }
-  $("parentPw").value = ""; $("lock").hidden = true; $("editor").hidden = false;
+  $("parentPw").value = ""; $("lock").close(); $("editor").hidden = false;
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
   if(pendingEdit){ const id = pendingEdit; pendingEdit = null; editChore(id); }
   if(pendingReorder){ pendingReorder = false; setReorder(true); render(); }
@@ -977,8 +988,8 @@ $("familyGo").onclick = () => familySignIn($("familyPw").value);
 ["click","input"].forEach(t => $("kb").addEventListener(t, stayOpen));
 ["click","input"].forEach(t => $("editor").addEventListener(t, stayOpen));
 $("toggle").onclick = () => {
-  if(!$("editor").hidden || !$("lock").hidden){ lock(); return; }
-  $("pinMsg").textContent = "Parent password"; $("lock").hidden = false; stayOpen();
+  if(!$("editor").hidden){ lock(); return; }
+  $("pinMsg").textContent = "Parent password"; $("lock").showModal(); stayOpen();
 };
 $("freq").onchange = () => $("days").hidden = $("freq").value !== "days";
 $("cancel").onclick = () => fill();
@@ -1011,7 +1022,7 @@ $("reorder").onclick = () => {
   if(reordering){ lock(); return; }
   if(!parent){
     pendingReorder = true; $("pinMsg").textContent = "Parent password to reorder chores";
-    $("lock").hidden = false; $("lock").scrollIntoView(); stayOpen(); return;
+    $("lock").showModal(); stayOpen(); return;
   }
   setReorder(true); render(); $("board").scrollIntoView();
 };

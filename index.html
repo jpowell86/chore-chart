@@ -44,6 +44,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+#version{margin-top:16px;text-align:right;font-size:12px}
 .top{margin-left:auto}
 .when{text-align:right;margin-left:8px}
 #clock{font-size:30px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -172,7 +173,9 @@ button:disabled{opacity:.3}
   <p id="adjMsg" role="status"></p>
   </dialog>
 </div>
+<p id="version"></p>
 <script>
+const VERSION = 1;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -1066,6 +1069,27 @@ function tick(){
 }
 tick();
 setInterval(tick, 1000);
+
+// ----- Keep every device on the latest version -----
+$("version").textContent = "Version " + VERSION;
+async function checkVersion(){
+  // don't interrupt someone who is typing or using the parent tools
+  if(document.querySelector("dialog[open]") || !$("editor").hidden || reordering ||
+     document.activeElement?.tagName === "INPUT") return;
+  try{
+    const r = await fetch(location.pathname + "?check=" + Date.now(), {cache:"no-store"});
+    if(!r.ok) return;
+    const latest = Number(((await r.text()).match(/^const VERSION = (\d+);/m) || [])[1]);
+    const url = new URL(location.href);
+    // wait a few minutes between tries, so an old cached copy can't cause a reload loop
+    if(!(latest > VERSION) || Date.now() - Number(url.searchParams.get("t")) < 240000) return;
+    url.searchParams.set("v", latest);   // a new address skips the cached page
+    url.searchParams.set("t", Date.now());
+    location.replace(url.href);          // keeps ?kid, ?theme and #password
+  }catch(e){}
+}
+checkVersion();
+setInterval(checkVersion, 300000);
 
 drawAdjust();
 drawColors();

@@ -44,6 +44,8 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+main button.step{justify-content:flex-start;width:calc(100% - 24px);min-height:44px;margin:4px 0 0 24px;font-size:16px}
+main button.step[aria-pressed=true]{background:var(--c);color:#fff}
 #version{margin-top:16px;text-align:right;font-size:12px}
 .top{margin-left:auto}
 .when{text-align:right;margin-left:8px}
@@ -142,6 +144,9 @@ button:disabled{opacity:.3}
   <div class="row"><button type="button" data-kb="emojiSearch">⌨️ Keyboard</button></div>
   <p id="noEmoji" hidden>No match. Try another word.</p>
   <div id="emojis"></div>
+  <label>Sub-tasks (optional, all must be ticked)<input id="stepText" maxlength="40"></label>
+  <div class="row"><button type="button" data-kb="stepText">⌨️ Keyboard</button><button type="button" id="stepAdd">+ Add sub-task</button></div>
+  <div id="stepList"></div>
   <label>Points<input id="pts" type="number" min="1" value="1"></label>
   <label>Who<select id="who"></select></label>
   <label>How often<select id="freq">
@@ -175,7 +180,7 @@ button:disabled{opacity:.3}
 </div>
 <p id="version"></p>
 <script>
-const VERSION = 1;  // raise by 1 with every change so open devices reload
+const VERSION = 2;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -478,7 +483,7 @@ async function moveChore(id, step, visible = () => true){
 let reordering = false, pendingReorder = false;
 function chartChore(c, color, kidName){
   const button = choreButton(c, c.id, color, kidName);
-  if(!reordering || !(parent || (me && columnOf(c) === mineId()))) return button;
+  if(!reordering || !(parent || (me && columnOf(c) === mineId()))) return withSteps(button, c, color, kidName);
   const shown = column(c).filter(due), i = shown.findIndex(x => x.id === c.id);
   const row = el("div"); row.className = "sortRow";
   button.onclick = button.onpointerdown = null;   // no check-offs while reordering
@@ -521,6 +526,39 @@ function longPress(b, id){
   b.onclick = e => { if(held){ held = false; return; } tap(e); };   // a long press isn't a check-off
 }
 
+// ----- Sub-tasks -----
+// Ticks belong to the current day, week or month, so they reset with the chore
+const periodKey = c => String(period(freqOf(c), dayKey(new Date())));
+const ticked = c => ((data.progress || {})[c.id] || {})[periodKey(c)] || {};
+const stepsDone = c => (c.steps || []).filter(x => ticked(c)[x.id]).length;
+
+async function toggleStep(c, step, kidName){
+  const rec = done(c), mine = mineId();
+  const own = kids().find(k => k.id === mine) || {};
+  if(me && rec && !isKid(own, rec.kid)) return;
+  const path = "/progress/" + c.id + "/" + periodKey(c) + "/" + step.id;
+  const on = !ticked(c)[step.id];
+  if(!await write(path, on ? true : null)) return;
+  if(!on && rec) await write("/" + rec.day + "/" + c.id, null);   // no longer complete
+  else if(on && !rec && stepsDone(c) === c.steps.length){
+    const kid = kidName || (me && mine);
+    if(kid) await save(c.id, {kid, pts:c.pts});
+    else { picking = c.id; render(); }   // shared: choose who gets the points
+  }
+}
+function withSteps(button, c, color, kidName){
+  if(!c.steps) return button;
+  const box = el("div"); box.append(button);
+  c.steps.forEach(step => {
+    const on = !!ticked(c)[step.id];
+    const b = el("button", (on ? "☑ " : "☐ ") + step.text); b.type = "button"; b.className = "step";
+    b.style.setProperty("--c", color); b.setAttribute("aria-pressed", on);
+    b.onclick = () => toggleStep(c, step, kidName);
+    box.append(b);
+  });
+  return box;
+}
+
 function choreButton(chore, id, color, kidName){
   const rec = done(chore);
   const b = el("button"); b.type = "button";
@@ -528,9 +566,10 @@ function choreButton(chore, id, color, kidName){
   b.style.setProperty("--c", owner ? owner.color : color);
   if(rec) b.className = "done";
   const label = el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && !kidName ? " (" + nameOf(rec.kid) + ")" : ""));
-  label.append(el("small", nextText(chore)));
+  label.append(el("small", [chore.steps && !rec ? stepsDone(chore) + " of " + chore.steps.length + " steps" : "", nextText(chore)].filter(Boolean).join(" · ")));
   b.append(label, el("span", "+" + chore.pts));
   b.onclick = () => {
+    if(!rec && chore.steps && stepsDone(chore) < chore.steps.length){ status("Tick all the steps first."); return; }
     if(me && rec && !isKid(kids().find(k => k.id === mineId()) || {}, rec.kid)) return;
     if(rec) write("/" + rec.day + "/" + id, null);
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});
@@ -595,7 +634,20 @@ function render(){
 
 // ----- Chore editor -----
 const $ = id => document.getElementById(id);
-let editing = null, removing = null, ideaId = null;
+let editing = null, removing = null, ideaId = null, draft = [];
+function drawSteps(){
+  $("stepList").textContent = "";
+  draft.forEach((step,i) => {
+    const row = el("div"); row.className = "row";
+    row.append(el("p", (i+1) + ". " + step.text), mini("Remove", () => { draft.splice(i,1); drawSteps(); }));
+    $("stepList").append(row);
+  });
+}
+function addStep(){
+  const text = $("stepText").value.trim();
+  if(!text) return;
+  draft.push({id:"s" + Date.now(), text}); $("stepText").value = ""; drawSteps();
+}
 const mini = (text, fn) => { const b = el("button", text); b.type = "button"; b.onclick = fn; return b; };
 
 const EMOJIS = {
@@ -653,6 +705,7 @@ $("emojiSearch").addEventListener("input", searchEmojis);
 
 function fill(c){
   ideaId = null;
+  draft = [...(c && c.steps || [])]; $("stepText").value = ""; drawSteps();
   setTimeout(drawOrder);
   $("emojiSearch").value = ""; searchEmojis();
   editing = c ? c.id : null;
@@ -1021,6 +1074,8 @@ $("saveChore").onclick = async () => {
     if(!days.length){ status("Pick at least one day."); return; }
     chore.days = days;
   }
+  addStep();   // include a step that was typed but not added
+  if(draft.length) chore.steps = draft;
   const idea = ideaId;
   if(await write("/list/" + (editing || "c" + Date.now()), chore)){
     if(idea) await write("/ideas/" + idea, null);
@@ -1056,6 +1111,8 @@ $("ideaSend").onclick = async () => {
   if(await write("/ideas/i" + Date.now(), {kid:mineId(), task, time:Date.now()})){ $("idea").value = ""; say("Sent to a parent."); }
 };
 $("kidGo").onclick = kidSignIn;
+$("stepAdd").onclick = addStep;
+$("stepText").addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); addStep(); } });
 $("signOut").onclick = signOut;
 $("myReorder").onclick = () => { setReorder(!reordering); render(); };
 ["kidEmail","kidPw"].forEach(f => $(f).addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); $("kidGo").click(); } }));

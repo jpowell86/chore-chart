@@ -772,7 +772,7 @@ $("histToggle").onclick = () => { status(""); undoing = null; renderHistory(); $
 $("historyDialog").addEventListener("click", () => { if(parent) stayOpen(); });
 
 // ----- Children -----
-const COLORS = [["#2563c9","Blue"],["#b8327a","Pink"],["#1d7f4e","Green"],["#7a3fc4","Purple"],["#c2410c","Orange"],["#b91c1c","Red"]];
+const COLORS = [["#2563c9","Blue"],["#b8327a","Pink"],["#1d7f4e","Green"],["#7a3fc4","Purple"],["#c2410c","Orange"],["#b91c1c","Red"],["#0f766e","Teal"],["#0369a1","Sky blue"],["#1e3a8a","Navy"],["#4f46e5","Indigo"],["#a21caf","Magenta"],["#be123c","Rose"],["#7f1d1d","Maroon"],["#a16207","Gold"],["#4d7c0f","Lime"],["#14532d","Forest"],["#78471f","Brown"],["#475569","Slate"]];
 let kidId = null, color = COLORS[0][0], removingKid = null;
 function drawColors(){
   $("colors").textContent = "";

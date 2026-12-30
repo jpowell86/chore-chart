@@ -60,11 +60,23 @@ button:disabled{opacity:.3}
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
+<div id="kidLogin" hidden><label>Your sign-in email<input id="kidEmail" type="email"></label><label>Your password<input id="kidPw" type="password"></label><div class="row"><button id="kidGo" type="button">Sign in</button></div></div>
 <main id="board"></main>
+<div id="mine" hidden>
+  <div class="row"><button id="myReorder" type="button">↕️ Reorder my chores</button><button id="signOut" type="button">Sign out</button></div>
+  <label>Suggest a chore<input id="idea" maxlength="40"></label>
+  <div class="row"><button type="button" data-kb="idea">⌨️ Keyboard</button><button id="ideaSend" type="button">Send to a parent</button></div>
+  <p id="ideaMsg" role="status"></p>
+</div>
 <button id="toggle" type="button">🔒 Edit chores</button>
 <div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
 <button id="histToggle" type="button">📜 Points history</button>
-<div id="history" class="panel" hidden></div>
+<dialog id="historyDialog">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
+  <h2>Points history</h2>
+  <div id="history"></div>
+</dialog>
 <dialog id="requests">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p class="dlgStatus" role="status"></p>
@@ -86,6 +98,7 @@ button:disabled{opacity:.3}
     <button type="button" data-open="overDialog">✏️ Override</button>
     <button id="reorder" type="button">↕️ Reorder chores</button>
   </div>
+  <div id="ideaList"></div>
   <dialog id="overDialog">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p class="dlgStatus" role="status"></p>
@@ -105,6 +118,7 @@ button:disabled{opacity:.3}
   <label>Name or nickname<input id="kidName" maxlength="20"></label>
   <div class="row"><button type="button" data-kb="kidName">⌨️ Keyboard</button></div>
   <div class="row" id="colors"></div>
+  <label>Child’s User UID, for their own sign-in (optional)<input id="kidUid" maxlength="128"></label>
   <div class="row"><button id="kidSave" type="button">Save child</button><button id="kidClear" type="button">Clear</button></div>
   <p id="kidMsg" role="status"></p>
   <div id="kidList"></div>
@@ -182,7 +196,7 @@ function apply(path, value, merge){
 }
 
 // ----- Sign-in -----
-let family = null, parent = null, stream = null, retry;
+let me = null, family = null, parent = null, stream = null, retry;
 async function auth(url, body, type){
   const r = await fetch(url + "?key=" + API_KEY, {method:"POST", headers:{"Content-Type":type}, body});
   if(!r.ok) throw 0;
@@ -191,14 +205,14 @@ async function auth(url, body, type){
 async function signIn(email, password){
   const j = await auth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword",
     JSON.stringify({email, password, returnSecureToken:true}), "application/json");
-  return {token:j.idToken, refresh:j.refreshToken, exp:Date.now() + j.expiresIn*1000};
+  return {uid:j.localId, token:j.idToken, refresh:j.refreshToken, exp:Date.now() + j.expiresIn*1000};
 }
 // Sign-ins expire hourly, so renew shortly before then
 async function token(who){
   if(Date.now() > who.exp - 60000){
     const j = await auth("https://securetoken.googleapis.com/v1/token",
       "grant_type=refresh_token&refresh_token=" + encodeURIComponent(who.refresh), "application/x-www-form-urlencoded");
-    Object.assign(who, {token:j.id_token, refresh:j.refresh_token, exp:Date.now() + j.expires_in*1000});
+    Object.assign(who, {uid:j.user_id, token:j.id_token, refresh:j.refresh_token, exp:Date.now() + j.expires_in*1000});
   }
   return who.token;
 }
@@ -229,9 +243,28 @@ async function familySignIn(password){
     $("login").hidden = true; status("Connecting…"); connect();
   }catch(e){ $("login").hidden = false; status("Couldn’t sign in. Check the password and settings."); }
 }
+// A child's own device opens the page with ?kid on the end of the address
+const kidMode = new URLSearchParams(location.search).has("kid");
+const mineId = () => me && (kids().find(k => k.uid === me.uid) || {}).id;
+async function kidSignIn(){
+  try{
+    me = family = await signIn($("kidEmail").value.trim(), $("kidPw").value);
+    try { localStorage.setItem("chores-kid", me.refresh); } catch(e) {}
+    $("kidPw").value = ""; $("kidLogin").hidden = true; status("Connecting…"); connect();
+  }catch(e){ status("Couldn’t sign in. Check your email and password."); }
+}
+function signOut(){ try { localStorage.removeItem("chores-kid"); } catch(e) {} location.reload(); }
+
 function start(){
   render();
   if(!DB_URL || !API_KEY){ status("Not set up yet: add the database address and API key in the settings."); return; }
+  if(kidMode){
+    $("toggle").hidden = true;
+    let kept; try { kept = localStorage.getItem("chores-kid"); } catch(e) {}
+    if(kept){ me = family = {refresh:kept, exp:0}; connect(); }
+    else $("kidLogin").hidden = false;
+    return;
+  }
   const fromLink = location.hash.slice(1);
   let saved; try { saved = localStorage.getItem("chores-login"); } catch(e) {}
   if(fromLink) familySignIn(decodeURIComponent(fromLink));
@@ -241,8 +274,9 @@ function start(){
 
 async function write(path, value){
   if(!ready){ status("Still connecting, try again in a moment."); return false; }
-  // kids can create reward requests; only a parent can remove them
-  const who = /^\/(list|ledger|kids)(\/|$)/.test(path) || (path.startsWith("/requests/") && !value) ? parent : family;
+  // parents manage the setup; everyone else can only add requests, ideas and check-offs
+  const admin = /^\/(list|ledger|kids|members)(\/|$)/.test(path) || (/^\/(requests|ideas)\//.test(path) && !value);
+  const who = me && /\/order$/.test(path) ? me : admin ? parent : family;
   if(!who){ status("Unlock the editor first."); return false; }
   let ok = false;
   try{
@@ -406,6 +440,10 @@ async function moveChore(id, step, visible = () => true){
   if(!other) return;
   const from = group.findIndex(c => c.id === id), to = group.findIndex(c => c.id === other.id);
   [group[from], group[to]] = [group[to], group[from]];
+  if(me){   // a child may only change the order number of their own chores
+    for(const [i,c] of group.entries()) await write("/list/" + c.id + "/order", i+1);
+    return;
+  }
   const list = {...data.list};
   group.forEach((c,i) => list[c.id] = {...list[c.id], order:i+1});
   await write("/list", list);   // one save, so the order can't end up half changed
@@ -415,7 +453,7 @@ async function moveChore(id, step, visible = () => true){
 let reordering = false, pendingReorder = false;
 function chartChore(c, color, kidName){
   const button = choreButton(c, c.id, color, kidName);
-  if(!reordering || !parent) return button;
+  if(!reordering || !(parent || (me && columnOf(c) === mineId()))) return button;
   const shown = column(c).filter(due), i = shown.findIndex(x => x.id === c.id);
   const row = el("div"); row.className = "sortRow";
   button.onclick = button.onpointerdown = null;   // no check-offs while reordering
@@ -429,10 +467,12 @@ function chartChore(c, color, kidName){
 function setReorder(on){
   reordering = on; picking = null;
   $("reorder").textContent = on ? "✓ Done reordering" : "↕️ Reorder chores";
+  $("myReorder").textContent = on ? "✓ Done reordering" : "↕️ Reorder my chores";
 }
 // ----- Long press a chore to edit it -----
 let pendingEdit = null;
 function editChore(id){
+  if(me) return;
   const c = sortedChores().find(x => x.id === id);
   if(!c) return;
   if(!parent){  // ask for the parent password first
@@ -466,8 +506,10 @@ function choreButton(chore, id, color, kidName){
   label.append(el("small", nextText(chore)));
   b.append(label, el("span", "+" + chore.pts));
   b.onclick = () => {
+    if(me && rec && !isKid(kids().find(k => k.id === mineId()) || {}, rec.kid)) return;
     if(rec) write("/" + rec.day + "/" + id, null);
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});
+    else if(me) save(id, {kid:mineId(), pts:chore.pts});
     else { picking = picking === id ? null : id; render(); }
   };
   longPress(b, chore.id);
@@ -484,7 +526,7 @@ function render(){
   const today = Object.values(data[dayKey(now)] || {});
   const sum = list => list.reduce((t,r) => t + r.pts, 0);
 
-  kids().forEach(kid => {
+  kids().filter(k => !me || k.id === mineId()).forEach(kid => {
     const card = el("section"); card.style.setProperty("--c", kid.color);
     const waiting = pending().filter(r => r.kid === kid.id).length;
     const total = el("button", "⭐ " + balance(kid.id) + " points (" +
@@ -499,7 +541,7 @@ function render(){
   });
 
   const card = el("section");
-  card.append(el("h2","Shared chores"), el("p","Tap one, then tap your name"));
+  card.append(el("h2","Shared chores"), el("p", me ? "Tap one to claim it" : "Tap one, then tap your name"));
   chores.filter(c => c.who === "shared" && due(c)).forEach(c => {
     const id = c.id;
     card.append(chartChore(c, "#7a8699"));
@@ -517,11 +559,14 @@ function render(){
   renderHistory();
   renderRequests();
   renderKids();
+  renderIdeas();
+  $("mine").hidden = !mineId();
+  if(me && ready && !mineId()) status("This sign-in isn’t linked to a child yet. Ask a parent.");
 }
 
 // ----- Chore editor -----
 const $ = id => document.getElementById(id);
-let editing = null, removing = null;
+let editing = null, removing = null, ideaId = null;
 const mini = (text, fn) => { const b = el("button", text); b.type = "button"; b.onclick = fn; return b; };
 
 const EMOJIS = {
@@ -578,6 +623,7 @@ $("emojiSearch").addEventListener("input", searchEmojis);
 });
 
 function fill(c){
+  ideaId = null;
   setTimeout(drawOrder);
   $("emojiSearch").value = ""; searchEmojis();
   editing = c ? c.id : null;
@@ -670,23 +716,42 @@ $("adjSave").onclick = async () => {
 };
 
 let undoing = null;
+const openHistory = new Set();   // which children's sections are open
 function renderHistory(){
   const box = $("history"); box.textContent = "";
-  box.append(el("h2", "Points history"));
-  const list = ledger().sort((a,b) => b.time - a.time);
-  if(!list.length) box.append(el("p", "Nothing redeemed yet."));
+  const own = kids().find(k => k.id === mineId());
+  const list = ledger().filter(e => !me || (own && isKid(own, e.kid))).sort((a,b) => b.time - a.time);
+  if(!list.length){ box.append(el("p", "Nothing redeemed yet.")); return; }
+  const groups = new Map(kids().filter(k => !me || k.id === mineId()).map(k => [k.id, {name:k.name, entries:[]}]));
   list.forEach(e => {
-    const row = el("div"); row.className = "row";
-    const when = new Date(e.time).toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
-    row.append(el("p", when + ": " + nameOf(e.kid) + " " + (e.delta > 0 ? "+" : "") + e.delta + " points, " + e.note));
-    if(parent) row.append(mini(undoing === e.id ? "Tap again to delete" : "Delete", () => {
-      if(undoing !== e.id){ undoing = e.id; render(); return; }
-      undoing = null; write("/ledger/" + e.id, null);
-    }));
-    box.append(row);
+    const k = kids().find(x => isKid(x, e.kid)), key = k ? k.id : e.kid;
+    if(!groups.has(key)) groups.set(key, {name:nameOf(e.kid), entries:[]});
+    groups.get(key).entries.push(e);
+  });
+  groups.forEach((g,key) => {
+    const body = el("div"), head = el("button"); head.type = "button";
+    const show = () => {
+      const open = openHistory.has(key);
+      body.hidden = !open; head.setAttribute("aria-expanded", open);
+      head.textContent = (open ? "▼ " : "▶ ") + g.name + " (" + g.entries.length + ")";
+    };
+    head.onclick = () => { if(!openHistory.delete(key)) openHistory.add(key); show(); };
+    show(); box.append(head, body);
+    if(!g.entries.length) body.append(el("p", "Nothing yet."));
+    g.entries.forEach(e => {
+      const row = el("div"); row.className = "row";
+      const when = new Date(e.time).toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
+      row.append(el("p", when + ": " + (e.delta > 0 ? "+" : "") + e.delta + " points, " + e.note));
+      if(parent) row.append(mini(undoing === e.id ? "Tap again to delete" : "Delete", () => {
+        if(undoing !== e.id){ undoing = e.id; render(); return; }
+        undoing = null; write("/ledger/" + e.id, null);
+      }));
+      body.append(row);
+    });
   });
 }
-$("histToggle").onclick = () => $("history").hidden = !$("history").hidden;
+$("histToggle").onclick = () => { status(""); undoing = null; renderHistory(); $("historyDialog").showModal(); };
+$("historyDialog").addEventListener("click", () => { if(parent) stayOpen(); });
 
 // ----- Children -----
 const COLORS = [["#2563c9","Blue"],["#b8327a","Pink"],["#1d7f4e","Green"],["#7a3fc4","Purple"],["#c2410c","Orange"],["#b91c1c","Red"]];
@@ -702,7 +767,7 @@ function drawColors(){
 }
 function fillKid(k){
   kidId = k ? k.id : null; color = k ? k.color : COLORS[0][0];
-  $("kidName").value = k ? k.name : ""; $("kidTitle").textContent = k ? "Change child" : "Add a child";
+  $("kidName").value = k ? k.name : ""; $("kidUid").value = k && k.uid || ""; $("kidTitle").textContent = k ? "Change child" : "Add a child";
   drawColors();
 }
 function renderKids(){
@@ -719,6 +784,7 @@ function renderKids(){
       mini(removingKid === k.id ? "Tap again to remove" : "Remove", () => {
         if(removingKid !== k.id){ removingKid = k.id; render(); return; }
         removingKid = null; if(kidId === k.id) fillKid(); write("/kids/" + k.id, null);
+        if(k.uid) write("/members/" + k.uid, null);
       }));
     $("kidList").append(row);
   });
@@ -731,7 +797,14 @@ $("kidSave").onclick = async () => {
   if(!name){ $("kidMsg").textContent = "Type a name first."; return; }
   const id = kidId || "k" + Date.now(), current = (data.kids || {})[id];
   const old = current ? current.old || null : name;
-  if(!await write("/kids/" + id, old ? {name, color, old} : {name, color})) return;
+  const uid = $("kidUid").value.trim();
+  if(/[.#$\[\]\/\s]/.test(uid)){ $("kidMsg").textContent = "Copy just the User UID, with no spaces."; return; }
+  const profile = {name, color};
+  if(old) profile.old = old;
+  if(uid) profile.uid = uid;
+  if(!await write("/kids/" + id, profile)) return;
+  if(current && current.uid && current.uid !== uid) await write("/members/" + current.uid, null);
+  if(uid && !await write("/members/" + uid, id)) return;
   // point chores saved under the old name at the new ID
   for(const [cid,c] of Object.entries(data.list || {}))
     if(c.who === old) await write("/list/" + cid, {...c, who:id});
@@ -754,7 +827,7 @@ async function approveRequest(r, button){
 function renderRequests(){
   $("reqTitle").textContent = reqKid ? "Request a reward for " + nameOf(reqKid) + " (" + balance(reqKid) + " points)" : "Request a reward";
   $("reqAmount").textContent = reqAmount;
-  const list = pending(), box = $("reqList"); box.textContent = "";
+  const list = pending().filter(r => !me || r.kid === mineId()), box = $("reqList"); box.textContent = "";
   if(list.length) box.append(el("h3", "Waiting for a parent"));
   list.forEach(r => {
     const row = el("div"); row.className = "row";
@@ -909,7 +982,11 @@ $("saveChore").onclick = async () => {
     if(!days.length){ status("Pick at least one day."); return; }
     chore.days = days;
   }
-  if(await write("/list/" + (editing || "c" + Date.now()), chore)) fill();
+  const idea = ideaId;
+  if(await write("/list/" + (editing || "c" + Date.now()), chore)){
+    if(idea) await write("/ideas/" + idea, null);
+    fill();
+  }
 };
 
 $("reorder").onclick = () => {
@@ -920,6 +997,29 @@ $("reorder").onclick = () => {
   }
   setReorder(true); render(); $("board").scrollIntoView();
 };
+
+// ----- Chore suggestions -----
+function renderIdeas(){
+  const box = $("ideaList"); box.textContent = "";
+  const list = Object.entries(data.ideas || {});
+  if(list.length) box.append(el("h3", "💡 Suggested chores"));
+  list.forEach(([id,i]) => {
+    const row = el("div"); row.className = "row";
+    row.append(el("p", nameOf(i.kid) + ": " + i.task),
+      mini("Add", () => { fill(); $("task").value = i.task; $("who").value = i.kid; ideaId = id; $("choreDialog").showModal(); }),
+      mini("Decline", () => write("/ideas/" + id, null)));
+    box.append(row);
+  });
+}
+$("ideaSend").onclick = async () => {
+  const task = $("idea").value.trim(), say = t => $("ideaMsg").textContent = t;
+  if(!task){ say("Type a chore first."); return; }
+  if(await write("/ideas/i" + Date.now(), {kid:mineId(), task, time:Date.now()})){ $("idea").value = ""; say("Sent to a parent."); }
+};
+$("kidGo").onclick = kidSignIn;
+$("signOut").onclick = signOut;
+$("myReorder").onclick = () => { setReorder(!reordering); render(); };
+["kidEmail","kidPw"].forEach(f => $(f).addEventListener("keydown", e => { if(e.key === "Enter"){ e.preventDefault(); $("kidGo").click(); } }));
 
 drawAdjust();
 drawColors();

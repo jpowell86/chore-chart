@@ -180,7 +180,7 @@ button:disabled{opacity:.3}
 </div>
 <p id="version"></p>
 <script>
-const VERSION = 2;  // raise by 1 with every change so open devices reload
+const VERSION = 3;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -389,7 +389,7 @@ function nextText(c){
   const d = nextDate(c);
   if(!d) return "";
   const t = new Date(); t.setDate(t.getDate() + 1);
-  return (notStarted(c) ? "Starts: " : "Next: ") + (dayKey(d) === dayKey(t) ? "tomorrow" :
+  return (notStarted(c) ? "Starts: " : "Next occurrence: ") + (dayKey(d) === dayKey(t) ? "tomorrow" :
     d.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"}));
 }
 // What was missed. "items" are the dates a parent can approve as made up

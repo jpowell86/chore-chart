@@ -46,7 +46,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 [hidden]{display:none!important}
 main button.step{justify-content:flex-start;width:calc(100% - 24px);min-height:44px;margin:4px 0 0 24px;font-size:16px}
 main button.step[aria-pressed=true]{background:var(--c);color:#fff}
-#version{margin-top:16px;text-align:right;font-size:12px}
+#version{margin:2px 0 0;font-size:12px}
 .top{margin-left:auto}
 .when{text-align:right;margin-left:8px}
 #clock{font-size:30px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -62,7 +62,7 @@ button:disabled{opacity:.3}
 </style>
 </head>
 <body>
-<header><h1 id="heading">Today’s Chores</h1><div class="top">
+<header><div><h1 id="heading">Today’s Chores</h1><p id="version"></p></div><div class="top">
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span><div class="when"><div id="clock"></div><div id="date"></div></div></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
@@ -178,9 +178,8 @@ button:disabled{opacity:.3}
   <p id="adjMsg" role="status"></p>
   </dialog>
 </div>
-<p id="version"></p>
 <script>
-const VERSION = 3;  // raise by 1 with every change so open devices reload
+const VERSION = 4;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";

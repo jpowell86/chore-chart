@@ -45,8 +45,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
-.row .handle{touch-action:none;cursor:grab;min-width:48px;user-select:none}
-.row.dragging{outline:3px solid #2563c9;border-radius:12px}
+main button{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -129,6 +128,8 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
   <div class="row" id="days" hidden></div>
   <label>Start date (optional)<input id="from" type="date"></label>
   <div class="row"><button id="saveChore" type="button">Save chore</button><button id="cancel" type="button">Clear</button></div>
+  <div id="order" hidden><p id="orderText"></p>
+  <div class="row"><button type="button" id="moveUp">▲ Move up</button><button type="button" id="moveDown">▼ Move down</button></div></div>
   <div id="list"></div>
   </dialog>
   <dialog id="pointsDialog">
@@ -154,6 +155,7 @@ const PARENT_EMAIL = "Powellparents@powellfamily.net";
 // Never type either password into this file
 // Kids and chores are added on screen and stored only in the database.
 // =============
+
 const URL_ = DB_URL.replace(/\/$/,"") + "/chores/" + SECRET;
 let data = {}, picking = null, ready = false;
 const pad = n => String(n).padStart(2,"0");
@@ -235,7 +237,7 @@ function start(){
 async function write(path, value){
   if(!ready){ status("Still connecting, try again in a moment."); return false; }
   // kids can create reward requests; only a parent can remove them
-  const who = /^\/(list|ledger|kids)\//.test(path) || (path.startsWith("/requests/") && !value) ? parent : family;
+  const who = /^\/(list|ledger|kids)(\/|$)/.test(path) || (path.startsWith("/requests/") && !value) ? parent : family;
   if(!who){ status("Unlock the editor first."); return false; }
   let ok = false;
   try{
@@ -384,6 +386,50 @@ function addUpcoming(card, chores){
   list.forEach(c => card.append(el("p", (c.emoji || "") + " " + c.task + " (+" + c.pts + "). " + nextText(c))));
 }
 
+// Saved order first; chores never moved stay in the order they were added
+const place = c => c.order || Number(c.id.slice(1)) || 0;
+const sortedChores = () => Object.entries(data.list || {}).map(([id,c]) => ({id, ...c})).sort((a,b) => place(a) - place(b));
+// Which column a chore belongs to
+const columnOf = c => c.who === "shared" ? "shared" : (kids().find(k => isKid(k, c.who)) || {id:c.who}).id;
+const column = c => sortedChores().filter(x => columnOf(x) === columnOf(c));
+
+async function moveChore(id, step){
+  const chore = sortedChores().find(c => c.id === id);
+  if(!chore) return;
+  const group = column(chore), from = group.findIndex(c => c.id === id), to = from + step;
+  if(to < 0 || to >= group.length) return;
+  group.splice(to, 0, group.splice(from, 1)[0]);
+  const list = {...data.list};
+  group.forEach((c,i) => list[c.id] = {...list[c.id], order:i+1});
+  await write("/list", list);   // one save, so the order can't end up half changed
+}
+
+// ----- Long press a chore to edit it -----
+let pendingEdit = null;
+function editChore(id){
+  const c = sortedChores().find(x => x.id === id);
+  if(!c) return;
+  if(!parent){  // ask for the parent password first
+    pendingEdit = id; $("pinMsg").textContent = "Parent password to edit " + c.task;
+    $("lock").hidden = false; $("lock").scrollIntoView(); stayOpen();
+    return;
+  }
+  status(""); fill(c); $("choreDialog").showModal();
+}
+function longPress(b, id){
+  let timer, held = false, x, y;
+  const cancel = () => clearTimeout(timer);
+  b.onpointerdown = e => {
+    held = false; x = e.clientX; y = e.clientY; cancel();
+    timer = setTimeout(() => { held = true; editChore(id); }, 600);
+  };
+  b.onpointermove = e => { if(Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); };
+  b.onpointerup = b.onpointercancel = b.onpointerleave = cancel;
+  b.oncontextmenu = e => e.preventDefault();
+  const tap = b.onclick;
+  b.onclick = e => { if(held){ held = false; return; } tap(e); };   // a long press isn't a check-off
+}
+
 function choreButton(chore, id, color, kidName){
   const rec = done(chore);
   const b = el("button"); b.type = "button";
@@ -398,6 +444,7 @@ function choreButton(chore, id, color, kidName){
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});
     else { picking = picking === id ? null : id; render(); }
   };
+  longPress(b, chore.id);
   return b;
 }
 
@@ -407,8 +454,7 @@ function render(){
     now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
   const board = document.getElementById("board"); board.textContent = "";
   const records = Object.keys(data).filter(isDay).flatMap(k => Object.values(data[k]));
-  const chores = Object.entries(data.list || {}).map(([id,c]) => ({id, ...c}))
-    .sort((a,b) => (a.order || Number(a.id.slice(1))) - (b.order || Number(b.id.slice(1))));
+  const chores = sortedChores();
   const today = Object.values(data[dayKey(now)] || {});
   const sum = list => list.reduce((t,r) => t + r.pts, 0);
 
@@ -504,6 +550,7 @@ $("emojiSearch").addEventListener("input", searchEmojis);
 });
 
 function fill(c){
+  setTimeout(drawOrder);
   $("emojiSearch").value = ""; searchEmojis();
   editing = c ? c.id : null;
   $("formTitle").textContent = c ? "Change chore" : "Add a chore";
@@ -514,44 +561,34 @@ function fill(c){
   [...$("days").children].forEach((b,i) => b.setAttribute("aria-pressed", !!(c && c.days && c.days.includes(i))));
 }
 
-let dragging = null;
-function startDrag(e, row){
-  if(dragging) return;
-  e.preventDefault(); dragging = row; row.classList.add("dragging");
-  const id = e.pointerId, box = $("choreDialog");
-  const move = ev => {
-    if(ev.pointerId !== id) return;
-    // move the other rows around the one being held
-    const above = row.previousElementSibling, below = row.nextElementSibling;
-    const middle = x => { const r = x.getBoundingClientRect(); return r.top + r.height/2; };
-    if(above && ev.clientY < middle(above)) row.after(above);
-    else if(below && ev.clientY > middle(below)) row.before(below);
-    const edge = box.getBoundingClientRect();
-    if(ev.clientY < edge.top + 60) box.scrollTop -= 12;
-    if(ev.clientY > edge.bottom - 60) box.scrollTop += 12;
-    stayOpen();
-  };
-  const end = async ev => {
-    if(ev.pointerId !== id) return;
-    document.removeEventListener("pointermove", move);
-    ["pointerup","pointercancel"].forEach(t => document.removeEventListener(t, end));
-    dragging = null; row.classList.remove("dragging");
-    const list = {...data.list};
-    [...$("list").children].forEach((r,i) => { const c = r.dataset.id; if(list[c]) list[c] = {...list[c], order:i+1}; });
-    if(ev.type === "pointerup" && parent) await write("/list", list); else render();
-  };
-  document.addEventListener("pointermove", move);
-  ["pointerup","pointercancel"].forEach(t => document.addEventListener(t, end));
+function drawOrder(){
+  const c = sortedChores().find(x => x.id === editing);
+  $("order").hidden = !c;
+  if(!c) return;
+  const group = column(c), i = group.findIndex(x => x.id === c.id);
+  $("orderText").textContent = "Position " + (i+1) + " of " + group.length +
+    (i ? ", below " + group[i-1].task : ", at the top");
 }
+$("moveUp").onclick = () => moveChore(editing, -1);
+$("moveDown").onclick = () => moveChore(editing, 1);
 
 function renderList(chores){
-  if(dragging) return;  // don't rebuild the list mid-drag
   $("list").textContent = "";
-  chores.forEach(c => {
-    const row = el("div"); row.className = "row"; row.dataset.id = c.id;
-    const handle = mini("☰", () => {}); handle.className = "handle"; handle.setAttribute("aria-label", "Drag to reorder " + c.task);
-    handle.onpointerdown = e => startDrag(e, row);
-    row.append(handle, el("p", (c.emoji || "") + " " + c.task + ", " + (c.who === "shared" ? "shared" : nameOf(c.who))),
+  drawOrder();
+  // group the list by column, in the same order as the chart
+  const names = [...kids().map(k => [k.id, k.name]), ["shared","Shared chores"]];
+  const known = names.map(n => n[0]);
+  const ordered = [...chores].sort((a,b) => known.indexOf(columnOf(a)) - known.indexOf(columnOf(b)));
+  let heading = null;
+  ordered.forEach(c => {
+    if(columnOf(c) !== heading){
+      heading = columnOf(c);
+      $("list").append(el("h3", (names.find(n => n[0] === heading) || [0,"Unassigned"])[1]));
+    }
+    const row = el("div"); row.className = "row";
+    const up = mini("▲", () => moveChore(c.id, -1)), down = mini("▼", () => moveChore(c.id, 1));
+    up.setAttribute("aria-label", "Move " + c.task + " up"); down.setAttribute("aria-label", "Move " + c.task + " down");
+    row.append(up, down, el("p", (c.emoji || "") + " " + c.task),
       mini("Change", () => { fill(c); $("formTitle").scrollIntoView(); }),
       mini(removing === c.id ? "Tap again to remove" : "Remove", () => {
         if(removing !== c.id){ removing = c.id; render(); return; }
@@ -783,7 +820,7 @@ Object.entries(resets).forEach(([id,reset]) => $(id).addEventListener("close", (
 let idle;
 function lock(){
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
-  clearTimeout(idle); parent = null; removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
+  clearTimeout(idle); parent = null; pendingEdit = null; removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
   $("parentPw").value = "";
   $("editor").hidden = $("lock").hidden = true;
   $("toggle").textContent = "🔒 Edit chores";
@@ -796,6 +833,7 @@ $("parentGo").onclick = async () => {
   catch(e){ $("pinMsg").textContent = "Couldn’t sign in, try again"; return; }
   $("parentPw").value = ""; $("lock").hidden = true; $("editor").hidden = false;
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
+  if(pendingEdit){ const id = pendingEdit; pendingEdit = null; editChore(id); }
 };
 // Enter submits either password
 [["parentPw","parentGo"],["familyPw","familyGo"]].forEach(([field,button]) =>
@@ -816,8 +854,8 @@ $("saveChore").onclick = async () => {
   const days = [...$("days").children].flatMap((b,i) => b.getAttribute("aria-pressed") === "true" ? [i] : []);
   const chore = {task, emoji:$("emoji").value.trim(), pts:Math.max(1, parseInt($("pts").value) || 1), who:$("who").value};
   chore.freq = $("freq").value;
-  const place = ((data.list || {})[editing] || {}).order;
-  if(place) chore.order = place;
+  const old = (data.list || {})[editing];
+  if(old && old.order && columnOf(old) === chore.who) chore.order = old.order;
   if($("from").value) chore.from = $("from").value;
   if(chore.freq === "alternate"){
     const before = (data.list || {})[editing];

@@ -44,6 +44,9 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+main section{display:flex;flex-direction:column;max-height:max(320px,calc(100vh - 150px))}
+.scroll{overflow-y:auto;min-height:0;overscroll-behavior:contain;padding-right:6px;scrollbar-width:auto;scrollbar-color:#7a8699 transparent}
+.scroll>*{flex:none}
 main button.step{justify-content:flex-start;width:calc(100% - 24px);min-height:44px;margin:4px 0 0 24px;font-size:16px}
 main button.step[aria-pressed=true]{background:var(--c);color:#fff}
 #version{margin:2px 0 0;font-size:12px}
@@ -179,7 +182,7 @@ button:disabled{opacity:.3}
   </dialog>
 </div>
 <script>
-const VERSION = 5;  // raise by 1 with every change so open devices reload
+const VERSION = 6;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -595,7 +598,9 @@ function render(){
   document.title = $("heading").textContent;
     document.getElementById("date").textContent =
     now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
-  const board = document.getElementById("board"); board.textContent = "";
+  const board = document.getElementById("board");
+  const scrolled = [...board.children].map(card => (card.children[2] || {}).scrollTop || 0);
+  board.textContent = "";
   const records = Object.keys(data).filter(isDay).flatMap(k => Object.values(data[k]));
   const chores = sortedChores();
   const today = Object.values(data[dayKey(now)] || {});
@@ -630,6 +635,13 @@ function render(){
   addMissed(card, chores.filter(c => c.who === "shared"));
   addUpcoming(card, chores.filter(c => c.who === "shared"));
   board.append(card);
+  // everything below the two heading lines scrolls on its own
+  [...board.children].forEach((card,i) => {
+    const list = el("div"); list.className = "scroll";
+    list.append(...[...card.children].slice(2));
+    card.append(list);
+    list.scrollTop = scrolled[i] || 0;
+  });
   renderList(chores);
   renderHistory();
   renderRequests();

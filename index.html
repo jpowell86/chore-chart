@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chore chart</title>
+<style>
+:root{--bg:#eef3f8;--card:#fff;--ink:#17263a;--muted:#5d6b7e}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--card:#151c27;--ink:#f2f6fb;--muted:#9aa8bb}}
+*{box-sizing:border-box}
+body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font-family:ui-rounded,"Nunito",system-ui,sans-serif}
+header{display:flex;justify-content:space-between;gap:8px;margin-bottom:10px;color:var(--muted)}
+h1{margin:0;font-size:26px;color:var(--ink)}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;align-items:start}
+section{background:var(--card);border-radius:18px;padding:12px;border-top:10px solid var(--c,#7a8699)}
+h2{margin:0;font-size:23px}
+p{margin:2px 0;color:var(--muted)}
+button{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:54px;margin-top:8px;padding:8px 12px;border:2px solid var(--c,#7a8699);border-radius:14px;background:none;color:inherit;font:inherit;font-size:19px;text-align:left;cursor:pointer}
+button.done,button.who{background:var(--c);color:#fff}
+.who{justify-content:center}
+#status{margin-bottom:8px}
+#editor{background:var(--card);border-radius:18px;padding:12px;margin-top:12px}
+input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inherit;border:2px solid #7a8699;border-radius:10px;background:var(--card);color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.row button,#toggle{width:auto;min-height:44px;margin:0;justify-content:center}
+.row button[aria-pressed=true]{background:#7a8699;color:#fff}
+#toggle,#histToggle{margin-top:12px}
+#histToggle{width:auto}
+.panel{background:var(--card);border-radius:18px;padding:12px;margin-top:12px}
+#amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
+#kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
+#kb button{flex:1;min-width:0;min-height:48px;padding:0}
+</style>
+</head>
+<body>
+<header><h1>Today’s chores</h1><div id="date"></div></header>
+<div id="status" role="status"></div>
+<div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
+<main id="board"></main>
+<button id="toggle" type="button">🔒 Edit chores</button>
+<div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
+<button id="histToggle" type="button">📜 Points history</button>
+<div id="history" class="panel" hidden></div>
+<div id="kb" class="panel" hidden></div>
+<div id="editor" hidden>
+  <h2 id="kidTitle">Add a child</h2>
+  <label>Name or nickname<input id="kidName" maxlength="20"></label>
+  <div class="row"><button type="button" data-kb="kidName">⌨️ Keyboard</button></div>
+  <div class="row" id="colors"></div>
+  <div class="row"><button id="kidSave" type="button">Save child</button><button id="kidClear" type="button">Clear</button></div>
+  <p id="kidMsg" role="status"></p>
+  <div id="kidList"></div>
+  <h2>Redeem or add points</h2>
+  <div class="row" id="adjKid"></div>
+  <div class="row" id="adjMode"></div>
+  <div class="row"><button type="button" data-step="-5">−5</button><button type="button" data-step="-1">−1</button><output id="amount">1</output><button type="button" data-step="1">+1</button><button type="button" data-step="5">+5</button></div>
+  <div class="row" id="ideas"></div>
+  <label>Description<input id="note" maxlength="60"></label>
+  <div class="row"><button type="button" data-kb="note">⌨️ Keyboard</button><button id="adjSave" type="button">Save points</button></div>
+  <p id="adjMsg" role="status"></p>
+  <h2 id="formTitle">Add a chore</h2>
+  <label>Chore name<input id="task" maxlength="40"></label>
+  <label>Emoji (tap one or type your own)<input id="emoji" maxlength="8"></label>
+  <div class="row" id="emojis"></div>
+  <label>Points<input id="pts" type="number" min="1" value="1"></label>
+  <label>Who<select id="who"></select></label>
+  <label>How often<select id="freq">
+    <option value="daily">Every day</option>
+    <option value="days">Certain days of the week</option>
+    <option value="weekly">Once a week (any day)</option>
+    <option value="fortnight">Once every 2 weeks</option>
+    <option value="monthly">Once a month</option>
+    <option value="once">One time only</option>
+  </select></label>
+  <div class="row" id="days" hidden></div>
+  <div class="row"><button id="saveChore" type="button">Save chore</button><button id="cancel" type="button">Clear</button></div>
+  <div id="list"></div>
+</div>
+<script>
+// ===== SETTINGS: EDIT THESE =====
+const DB_URL = "";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
+const SECRET = "change-me-to-a-long-random-word";
+
+const API_KEY = "";  // Firebase Project settings > Web API key
+const FAMILY_EMAIL = "family@example.com";
+const PARENT_EMAIL = "parent@example.com";
+// Never type either password into this file
+// Kids and chores are added on screen and stored only in the database.
+// ================================
+
+const URL_ = DB_URL.replace(/\/$/,"") + "/chores/" + SECRET;
+let data = {}, picking = null, ready = false;
+const pad = n => String(n).padStart(2,"0");
+const dayKey = d => d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const clean = s => s.replace(/[.#$\[\]\/]/g,"-");
+const status = t => document.getElementById("status").textContent = t;
+const el = (tag, text) => { const e = document.createElement(tag); if(text) e.textContent = text; return e; };
+
+// Apply a live update from the database to our local copy
+function apply(path, value, merge){
+  const parts = path.split("/").filter(Boolean);
+  if(merge){ for(const k in value) apply(path+"/"+k, value[k]); return; }
+  if(!parts.length){ data = value || {}; return; }
+  let node = data;
+  parts.slice(0,-1).forEach(p => node = node[p] = node[p] || {});
+  const last = parts[parts.length-1];
+  if(value === null) delete node[last]; else node[last] = value;
+}
+
+// ----- Sign-in -----
+let family = null, parent = null, stream = null, retry;
+async function auth(url, body, type){
+  const r = await fetch(url + "?key=" + API_KEY, {method:"POST", headers:{"Content-Type":type}, body});
+  if(!r.ok) throw 0;
+  return r.json();
+}
+async function signIn(email, password){
+  const j = await auth("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword",
+    JSON.stringify({email, password, returnSecureToken:true}), "application/json");
+  return {token:j.idToken, refresh:j.refreshToken, exp:Date.now() + j.expiresIn*1000};
+}
+// Sign-ins expire hourly, so renew shortly before then
+async function token(who){
+  if(Date.now() > who.exp - 60000){
+    const j = await auth("https://securetoken.googleapis.com/v1/token",
+      "grant_type=refresh_token&refresh_token=" + encodeURIComponent(who.refresh), "application/x-www-form-urlencoded");
+    Object.assign(who, {token:j.id_token, refresh:j.refresh_token, exp:Date.now() + j.expires_in*1000});
+  }
+  return who.token;
+}
+
+function reconnect(){
+  ready = false; if(stream) stream.close();
+  status("Offline. Reconnecting…");
+  clearTimeout(retry); retry = setTimeout(connect, 10000);
+}
+async function connect(){
+  let t;
+  try{ t = await token(family); }catch(e){ reconnect(); return; }
+  if(stream) stream.close();
+  stream = new EventSource(URL_ + ".json?auth=" + t);
+  ["put","patch"].forEach(type => stream.addEventListener(type, e => {
+    const m = JSON.parse(e.data);
+    apply(m.path, m.data, type === "patch");
+    ready = true; status(""); render();
+  }));
+  ["auth_revoked","cancel"].forEach(type => stream.addEventListener(type, reconnect));
+  stream.onerror = reconnect;
+}
+
+async function familySignIn(password){
+  try{
+    family = await signIn(FAMILY_EMAIL, password);
+    try { localStorage.setItem("chores-login", family.refresh); } catch(e) {}
+    $("login").hidden = true; status("Connecting…"); connect();
+  }catch(e){ $("login").hidden = false; status("Couldn’t sign in. Check the password and settings."); }
+}
+function start(){
+  render();
+  if(!DB_URL || !API_KEY){ status("Not set up yet: add the database address and API key in the settings."); return; }
+  const fromLink = location.hash.slice(1);
+  let saved; try { saved = localStorage.getItem("chores-login"); } catch(e) {}
+  if(fromLink) familySignIn(decodeURIComponent(fromLink));
+  else if(saved){ family = {refresh:saved, exp:0}; connect(); }
+  else $("login").hidden = false;
+}
+
+async function write(path, value){
+  if(!ready){ status("Still connecting, try again in a moment."); return false; }
+  const who = /^\/(list|ledger|kids)\//.test(path) ? parent : family;
+  if(!who){ status("Unlock the editor first."); return false; }
+  let ok = false;
+  try{
+    const r = await fetch(URL_ + path + ".json?auth=" + await token(who), value
+      ? {method:"PUT", body:JSON.stringify(value)} : {method:"DELETE"});
+    if(!r.ok) throw 0;
+    apply(path, value); status(""); ok = true;
+  }catch(e){ status("That didn’t save. It may already be claimed, or the rules blocked it."); }
+  render();
+  return ok;
+}
+const save = (id, record) => write("/" + dayKey(new Date()) + "/" + id, record);
+
+const isDay = k => /^\d{4}-\d{2}-\d{2}$/.test(k);
+const ledger = () => Object.entries(data.ledger || {}).map(([id,e]) => ({id, ...e}));
+const balance = id => {
+  const k = kids().find(x => x.id === id) || {id};
+  return Object.keys(data).filter(isDay).flatMap(d => Object.values(data[d])).concat(ledger())
+    .filter(r => isKid(k, r.kid)).reduce((t,r) => t + (r.delta ?? r.pts), 0);
+};
+const kids = () => Object.entries(data.kids || {}).map(([id,k]) => ({id, ...k}));
+// "old" matches entries saved by name before kids had IDs
+const isKid = (k, v) => v === k.id || v === k.old;
+const nameOf = v => (kids().find(k => isKid(k,v)) || {name:v}).name;
+const freqOf = c => c.freq || (c.days ? "days" : "daily");
+const LABEL = {weekly:"this week", fortnight:"every 2 weeks", monthly:"this month", once:"one time"};
+
+// Two dates with the same period key share one completion
+function period(freq, day){
+  if(freq === "once") return "once";
+  if(freq === "monthly") return day.slice(0,7);
+  if(freq !== "weekly" && freq !== "fortnight") return day;
+  const [y,m,d] = day.split("-").map(Number);
+  const n = Date.UTC(y,m-1,d)/864e5;          // days since Thu 1 Jan 1970
+  const week = Math.floor((n + 3)/7);         // weeks start Monday
+  return freq === "weekly" ? week : Math.floor(week/2);
+}
+// The completion that counts for the current period, if any
+function done(c){
+  const f = freqOf(c), now = period(f, dayKey(new Date()));
+  const day = Object.keys(data).find(d => isDay(d) && data[d][c.id] && period(f,d) === now);
+  return day && {day, ...data[day][c.id]};
+}
+function due(c){
+  const f = freqOf(c);
+  if(f === "days") return (c.days || []).includes(new Date().getDay());
+  const rec = f === "once" && done(c);
+  return !rec || rec.day === dayKey(new Date());
+}
+
+function choreButton(chore, id, color, kidName){
+  const rec = done(chore);
+  const b = el("button"); b.type = "button";
+  const owner = rec && kids().find(k => isKid(k, rec.kid));
+  b.style.setProperty("--c", owner ? owner.color : color);
+  if(rec) b.className = "done";
+  b.append(el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && !kidName ? " (" + nameOf(rec.kid) + ")" : "")),
+           el("span", "+" + chore.pts));
+  b.onclick = () => {
+    if(rec) write("/" + rec.day + "/" + id, null);
+    else if(kidName) save(id, {kid:kidName, pts:chore.pts});
+    else { picking = picking === id ? null : id; render(); }
+  };
+  return b;
+}
+
+function render(){
+  const now = new Date();
+    document.getElementById("date").textContent =
+    now.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"});
+  const board = document.getElementById("board"); board.textContent = "";
+  const records = Object.keys(data).filter(isDay).flatMap(k => Object.values(data[k]));
+  const chores = Object.entries(data.list || {}).map(([id,c]) => ({id, ...c}));
+  const today = Object.values(data[dayKey(now)] || {});
+  const sum = list => list.reduce((t,r) => t + r.pts, 0);
+
+  kids().forEach(kid => {
+    const card = el("section"); card.style.setProperty("--c", kid.color);
+    card.append(el("h2", kid.name),
+      el("p", "⭐ " + balance(kid.id) + " points (" +
+              sum(today.filter(r => isKid(kid, r.kid))) + " today)"));
+    chores.filter(c => isKid(kid, c.who) && due(c)).forEach(c =>
+      card.append(choreButton(c, c.id, kid.color, kid.id)));
+    board.append(card);
+  });
+
+  const card = el("section");
+  card.append(el("h2","Shared chores"), el("p","Tap one, then tap your name"));
+  chores.filter(c => c.who === "shared" && due(c)).forEach(c => {
+    const id = c.id;
+    card.append(choreButton(c, id, "#7a8699"));
+    if(picking === id && !done(c)) kids().forEach(kid => {
+      const b = el("button", kid.name); b.type = "button"; b.className = "who";
+      b.style.setProperty("--c", kid.color);
+      b.onclick = () => { picking = null; save(id, {kid:kid.id, pts:c.pts}); };
+      card.append(b);
+    });
+  });
+  board.append(card);
+  renderList(chores);
+  renderHistory();
+  renderKids();
+}
+
+// ----- Chore editor -----
+const $ = id => document.getElementById(id);
+let editing = null, removing = null;
+const mini = (text, fn) => { const b = el("button", text); b.type = "button"; b.onclick = fn; return b; };
+
+["🛏️","🪥","🐶","🐱","🐠","🍽️","🗑️","🧹","🧺","👕","🧸","📚","🎒","🪴","🚿","🚗"].forEach(e =>
+  $("emojis").append(mini(e, () => $("emoji").value = e)));
+["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].forEach(d => {
+  const b = mini(d, () => b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"));
+  b.setAttribute("aria-pressed", false); $("days").append(b);
+});
+
+function fill(c){
+  editing = c ? c.id : null;
+  $("formTitle").textContent = c ? "Change chore" : "Add a chore";
+  $("task").value = c ? c.task : ""; $("emoji").value = c ? c.emoji || "" : "";
+  $("pts").value = c ? c.pts : 1; if(c) $("who").value = (kids().find(k => isKid(k, c.who)) || {id:"shared"}).id;
+  $("freq").value = c ? freqOf(c) : "daily"; $("days").hidden = $("freq").value !== "days";
+  [...$("days").children].forEach((b,i) => b.setAttribute("aria-pressed", !!(c && c.days && c.days.includes(i))));
+}
+
+function renderList(chores){
+  $("list").textContent = "";
+  chores.forEach(c => {
+    const row = el("div"); row.className = "row";
+    row.append(el("p", (c.emoji || "") + " " + c.task + ", " + (c.who === "shared" ? "shared" : nameOf(c.who))),
+      mini("Change", () => { fill(c); $("formTitle").scrollIntoView(); }),
+      mini(removing === c.id ? "Tap again to remove" : "Remove", () => {
+        if(removing !== c.id){ removing = c.id; render(); return; }
+        removing = null; if(editing === c.id) fill(); write("/list/" + c.id, null);
+      }));
+    $("list").append(row);
+  });
+}
+
+// ----- Points: redeem, bonus, history -----
+let adjKid = null, mode = -1, amount = 1;
+function choose(box, items, current, pick){
+  $(box).textContent = "";
+  items.forEach(([value,text]) => {
+    const b = mini(text, () => { pick(value); drawAdjust(); });
+    b.setAttribute("aria-pressed", value === current); $(box).append(b);
+  });
+}
+function drawAdjust(){
+  if(!kids().some(k => k.id === adjKid)) adjKid = (kids()[0] || {}).id;
+  choose("adjKid", kids().map(k => [k.id,k.name]), adjKid, v => adjKid = v);
+  choose("adjMode", [[-1,"🎁 Redeem"],[1,"⭐ Add bonus"]], mode, v => mode = v);
+  $("amount").textContent = amount;
+}
+function resetAdjust(){ mode = -1; amount = 1; $("note").value = ""; $("adjMsg").textContent = ""; drawAdjust(); }
+document.querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
+  amount = Math.max(1, amount + Number(b.dataset.step)); drawAdjust();
+});
+["🍦 Ice cream","📱 Screen time","🎬 Movie night","🧸 Toy","💵 Pocket money","🌙 Late bedtime"].forEach(t =>
+  $("ideas").append(mini(t, () => $("note").value = t)));
+$("adjSave").onclick = async () => {
+  const note = $("note").value.trim(), say = t => $("adjMsg").textContent = t;
+  if(!adjKid){ say("Add a child first."); return; }
+  if(!note){ say("Add a description first."); return; }
+  if(mode < 0 && amount > balance(adjKid)){ say(nameOf(adjKid) + " only has " + balance(adjKid) + " points."); return; }
+  $("adjSave").disabled = true;
+  const ok = await write("/ledger/r" + Date.now(), {kid:adjKid, delta:mode*amount, note, time:Date.now()});
+  $("adjSave").disabled = false;
+  if(ok){ resetAdjust(); say("Saved."); }
+};
+
+let undoing = null;
+function renderHistory(){
+  const box = $("history"); box.textContent = "";
+  box.append(el("h2", "Points history"));
+  const list = ledger().sort((a,b) => b.time - a.time);
+  if(!list.length) box.append(el("p", "Nothing redeemed yet."));
+  list.forEach(e => {
+    const row = el("div"); row.className = "row";
+    const when = new Date(e.time).toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
+    row.append(el("p", when + ": " + nameOf(e.kid) + " " + (e.delta > 0 ? "+" : "") + e.delta + " points, " + e.note));
+    if(parent) row.append(mini(undoing === e.id ? "Tap again to delete" : "Delete", () => {
+      if(undoing !== e.id){ undoing = e.id; render(); return; }
+      undoing = null; write("/ledger/" + e.id, null);
+    }));
+    box.append(row);
+  });
+}
+$("histToggle").onclick = () => $("history").hidden = !$("history").hidden;
+
+// ----- Children -----
+const COLORS = [["#2563c9","Blue"],["#b8327a","Pink"],["#1d7f4e","Green"],["#7a3fc4","Purple"],["#c2410c","Orange"],["#b91c1c","Red"]];
+let kidId = null, color = COLORS[0][0], removingKid = null;
+function drawColors(){
+  $("colors").textContent = "";
+  COLORS.forEach(([v,t]) => {
+    const b = mini(t, () => { color = v; drawColors(); });
+    b.style.setProperty("--c", v); b.style.borderColor = v; b.setAttribute("aria-pressed", v === color);
+    if(v === color) b.style.background = v;
+    $("colors").append(b);
+  });
+}
+function fillKid(k){
+  kidId = k ? k.id : null; color = k ? k.color : COLORS[0][0];
+  $("kidName").value = k ? k.name : ""; $("kidTitle").textContent = k ? "Change child" : "Add a child";
+  drawColors();
+}
+function renderKids(){
+  // refresh the "Who" menu without losing the current choice
+  const who = $("who"), chosen = who.value || "shared"; who.textContent = "";
+  [["shared","Shared (any kid)"], ...kids().map(k => [k.id,k.name])].forEach(([v,t]) => {
+    const o = el("option", t); o.value = v; who.append(o);
+  });
+  who.value = chosen;
+  $("kidList").textContent = "";
+  kids().forEach(k => {
+    const row = el("div"); row.className = "row";
+    row.append(el("p", k.name), mini("Change", () => fillKid(k)),
+      mini(removingKid === k.id ? "Tap again to remove" : "Remove", () => {
+        if(removingKid !== k.id){ removingKid = k.id; render(); return; }
+        removingKid = null; if(kidId === k.id) fillKid(); write("/kids/" + k.id, null);
+      }));
+    $("kidList").append(row);
+  });
+  drawAdjust();
+}
+$("kidClear").onclick = () => fillKid();
+$("kidSave").onclick = async () => {
+  const name = $("kidName").value.trim();
+  if(!name){ $("kidMsg").textContent = "Type a name first."; return; }
+  const id = kidId || "k" + Date.now(), current = (data.kids || {})[id];
+  const old = current ? current.old || null : name;
+  if(!await write("/kids/" + id, old ? {name, color, old} : {name, color})) return;
+  // point chores saved under the old name at the new ID
+  for(const [cid,c] of Object.entries(data.list || {}))
+    if(c.who === old) await write("/list/" + cid, {...c, who:id});
+  fillKid(); $("kidMsg").textContent = "Saved.";
+};
+
+// ----- On-screen keyboard -----
+let target = null, caps = false;
+function drawKeys(){
+  $("kb").textContent = "";
+  ["1234567890","qwertyuiop","asdfghjkl","zxcvbnm"].forEach(keys => {
+    const row = el("div"); row.className = "row";
+    [...keys].forEach(k => { const c = caps ? k.toUpperCase() : k;
+      row.append(mini(c, () => { if(target.value.length < (target.maxLength > 0 ? target.maxLength : 99)) target.value += c; })); });
+    $("kb").append(row);
+  });
+  const row = el("div"); row.className = "row";
+  row.append(mini("⇧", () => { caps = !caps; drawKeys(); }),
+    mini("Space", () => target.value += " "),
+    mini("⌫", () => target.value = target.value.slice(0,-1)),
+    mini("Done", () => $("kb").hidden = true));
+  $("kb").append(row);
+}
+document.querySelectorAll("[data-kb]").forEach(b => b.onclick = () => {
+  target = $(b.dataset.kb); drawKeys(); $("kb").hidden = false;
+  target.after($("kb"));
+});
+
+// ----- Child lock -----
+let idle;
+function lock(){
+  clearTimeout(idle); parent = null; removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
+  $("parentPw").value = "";
+  $("editor").hidden = $("lock").hidden = true;
+  $("toggle").textContent = "🔒 Edit chores";
+  render();
+}
+const stayOpen = () => { clearTimeout(idle); idle = setTimeout(lock, 120000); };
+$("parentGo").onclick = async () => {
+  stayOpen(); $("pinMsg").textContent = "Checking…";
+  try{ parent = await signIn(PARENT_EMAIL, $("parentPw").value); }
+  catch(e){ $("pinMsg").textContent = "Couldn’t sign in, try again"; return; }
+  $("parentPw").value = ""; $("lock").hidden = true; $("editor").hidden = false;
+  $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
+};
+$("familyGo").onclick = () => familySignIn($("familyPw").value);
+["click","input"].forEach(t => $("kb").addEventListener(t, stayOpen));
+["click","input"].forEach(t => $("editor").addEventListener(t, stayOpen));
+$("toggle").onclick = () => {
+  if(!$("editor").hidden || !$("lock").hidden){ lock(); return; }
+  $("pinMsg").textContent = "Parent password"; $("lock").hidden = false; stayOpen();
+};
+$("freq").onchange = () => $("days").hidden = $("freq").value !== "days";
+$("cancel").onclick = () => fill();
+$("saveChore").onclick = async () => {
+  const task = $("task").value.trim();
+  if(!task){ status("Type a chore name first."); return; }
+  const days = [...$("days").children].flatMap((b,i) => b.getAttribute("aria-pressed") === "true" ? [i] : []);
+  const chore = {task, emoji:$("emoji").value.trim(), pts:Math.max(1, parseInt($("pts").value) || 1), who:$("who").value};
+  chore.freq = $("freq").value;
+  if(chore.freq === "days"){
+    if(!days.length){ status("Pick at least one day."); return; }
+    chore.days = days;
+  }
+  if(await write("/list/" + (editing || "c" + Date.now()), chore)) fill();
+};
+
+drawAdjust();
+drawColors();
+start();
+setInterval(render, 60000);
+</script>
+</body>
+</html>

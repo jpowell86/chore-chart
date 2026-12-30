@@ -29,7 +29,6 @@ input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inher
 #histToggle{width:auto}
 .panel{background:var(--card);border-radius:18px;padding:12px;margin-top:12px}
 button small{display:block;font-size:14px;opacity:.85}
-#reqToggle{width:auto;margin-top:12px}
 header{align-items:center;flex-wrap:wrap}
 .top{display:flex;align-items:center;gap:8px}
 #themeToggle{position:relative;flex:none;width:64px;min-height:36px;height:36px;margin:0;padding:0;border-radius:18px;background:#7a8699;border:0}
@@ -46,7 +45,6 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
 main button{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-#reorder{width:auto;margin:0 0 10px}
 .sortRow{display:flex;gap:4px}
 .sortRow button:first-child{flex:1;min-width:0}
 .sortRow button+button{width:48px;flex:none;justify-content:center;padding:0}
@@ -61,23 +59,22 @@ button:disabled{opacity:.3}
 <span aria-hidden="true">☀️</span><button id="themeToggle" type="button" role="switch" aria-label="Dark mode"></button><span aria-hidden="true">🌙</span></div></header>
 <div id="status" role="status"></div>
 <div id="login" hidden><label>Family password<input id="familyPw" type="password"></label><div class="row"><button id="familyGo" type="button">Sign in</button></div></div>
-<div class="row"><button id="reorder" type="button">↕️ Reorder chores</button></div>
 <main id="board"></main>
 <button id="toggle" type="button">🔒 Edit chores</button>
 <div id="lock" hidden><p id="pinMsg" role="status">Parent password</p><input id="parentPw" type="password" aria-label="Parent password"><div class="row"><button type="button" data-kb="parentPw">⌨️ Keyboard</button><button id="parentGo" type="button">Unlock</button></div></div>
 <button id="histToggle" type="button">📜 Points history</button>
 <div id="history" class="panel" hidden></div>
-<button id="reqToggle" type="button">🎁 Request a reward</button>
-<div id="requests" class="panel" hidden>
-  <h2>Request a reward</h2>
-  <div class="row" id="reqKid"></div>
+<dialog id="requests">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
+  <h2 id="reqTitle">Request a reward</h2>
   <div class="row"><button type="button" data-rstep="-5">−5</button><button type="button" data-rstep="-1">−1</button><output id="reqAmount">1</output><button type="button" data-rstep="1">+1</button><button type="button" data-rstep="5">+5</button></div>
   <div class="row" id="reqIdeas"></div>
   <label>What would you like?<input id="reqNote" maxlength="60"></label>
   <div class="row"><button type="button" data-kb="reqNote">⌨️ Keyboard</button><button id="reqSend" type="button">Send request</button></div>
   <p id="reqMsg" role="status"></p>
   <div id="reqList"></div>
-</div>
+</dialog>
 <div id="kb" class="panel" hidden></div>
 <div id="editor" class="panel" hidden>
   <h2>Parent menu</h2>
@@ -86,6 +83,7 @@ button:disabled{opacity:.3}
     <button type="button" data-open="choreDialog">🧹 Chores</button>
     <button type="button" data-open="pointsDialog">⭐ Points</button>
     <button type="button" data-open="overDialog">✏️ Override</button>
+    <button id="reorder" type="button">↕️ Reorder chores</button>
   </div>
   <dialog id="overDialog">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
@@ -487,9 +485,11 @@ function render(){
 
   kids().forEach(kid => {
     const card = el("section"); card.style.setProperty("--c", kid.color);
-    card.append(el("h2", kid.name),
-      el("p", "⭐ " + balance(kid.id) + " points (" +
-              sum(today.filter(r => isKid(kid, r.kid))) + " today)"));
+    const waiting = pending().filter(r => r.kid === kid.id).length;
+    const total = el("button", "⭐ " + balance(kid.id) + " points (" +
+      sum(today.filter(r => isKid(kid, r.kid))) + " today) 🎁" + (waiting ? " " + waiting + " waiting" : ""));
+    total.type = "button"; total.onclick = () => openRequest(kid.id);
+    card.append(el("h2", kid.name), total);
     chores.filter(c => isKid(kid, c.who) && due(c)).forEach(c =>
       card.append(chartChore(c, kid.color, kid.id)));
     addMissed(card, chores.filter(c => isKid(kid, c.who)));
@@ -599,6 +599,7 @@ function drawOrder(){
 $("moveUp").onclick = () => moveChore(editing, -1);
 $("moveDown").onclick = () => moveChore(editing, 1);
 
+const openGroups = new Set();   // stays put when the list redraws
 function renderList(chores){
   $("list").textContent = "";
   drawOrder();
@@ -606,11 +607,21 @@ function renderList(chores){
   const names = [...kids().map(k => [k.id, k.name]), ["shared","Shared chores"]];
   const known = names.map(n => n[0]);
   const ordered = [...chores].sort((a,b) => known.indexOf(columnOf(a)) - known.indexOf(columnOf(b)));
-  let heading = null;
+  let heading = null, group = null;
   ordered.forEach(c => {
     if(columnOf(c) !== heading){
       heading = columnOf(c);
-      $("list").append(el("h3", (names.find(n => n[0] === heading) || [0,"Unassigned"])[1]));
+      const key = heading, box = el("div");
+      const name = (names.find(n => n[0] === key) || [0,"Unassigned"])[1];
+      const count = ordered.filter(x => columnOf(x) === key).length;
+      const head = el("button"); head.type = "button";
+      const show = () => {
+        const open = openGroups.has(key);
+        box.hidden = !open; head.setAttribute("aria-expanded", open);
+        head.textContent = (open ? "▼ " : "▶ ") + name + " (" + count + ")";
+      };
+      head.onclick = () => { if(!openGroups.delete(key)) openGroups.add(key); show(); };
+      show(); $("list").append(head, box); group = box;
     }
     const row = el("div"); row.className = "row";
     const up = mini("▲", () => moveChore(c.id, -1)), down = mini("▼", () => moveChore(c.id, 1));
@@ -621,7 +632,7 @@ function renderList(chores){
         if(removing !== c.id){ removing = c.id; render(); return; }
         removing = null; if(editing === c.id) fill(); write("/list/" + c.id, null);
       }));
-    $("list").append(row);
+    group.append(row);
   });
 }
 
@@ -740,11 +751,9 @@ async function approveRequest(r, button){
   button.disabled = false;
 }
 function renderRequests(){
-  if(!kids().some(k => k.id === reqKid)) reqKid = (kids()[0] || {}).id;
-  choose("reqKid", kids().map(k => [k.id, k.name + " (" + balance(k.id) + ")"]), reqKid, v => { reqKid = v; renderRequests(); });
+  $("reqTitle").textContent = reqKid ? "Request a reward for " + nameOf(reqKid) + " (" + balance(reqKid) + " points)" : "Request a reward";
   $("reqAmount").textContent = reqAmount;
   const list = pending(), box = $("reqList"); box.textContent = "";
-  $("reqToggle").textContent = "🎁 Request a reward" + (list.length ? " (" + list.length + " waiting)" : "");
   if(list.length) box.append(el("h3", "Waiting for a parent"));
   list.forEach(r => {
     const row = el("div"); row.className = "row";
@@ -756,7 +765,12 @@ function renderRequests(){
     box.append(row);
   });
 }
-$("reqToggle").onclick = () => { $("requests").hidden = !$("requests").hidden; $("kb").hidden = true; };
+function openRequest(id){
+  if(id !== reqKid){ reqAmount = 1; $("reqNote").value = ""; }
+  reqKid = id; reqSay(""); status(""); renderRequests(); $("requests").showModal();
+}
+$("requests").addEventListener("close", () => $("kb").hidden = true);
+$("requests").addEventListener("click", () => { if(parent) stayOpen(); });
 document.querySelectorAll("[data-rstep]").forEach(b => b.onclick = () => {
   reqAmount = Math.max(1, reqAmount + Number(b.dataset.rstep)); $("reqAmount").textContent = reqAmount;
 });
@@ -764,7 +778,7 @@ document.querySelectorAll("[data-rstep]").forEach(b => b.onclick = () => {
   $("reqIdeas").append(mini(t, () => $("reqNote").value = t)));
 $("reqSend").onclick = async () => {
   const note = $("reqNote").value.trim();
-  if(!reqKid || !note){ reqSay("Pick your name and say what you’d like."); return; }
+  if(!reqKid || !note){ reqSay("Say what you’d like first."); return; }
   const free = balance(reqKid) - pending().filter(r => r.kid === reqKid).reduce((t,r) => t + r.pts, 0);
   if(reqAmount > free){ reqSay("You have " + free + " points free to use."); return; }
   $("reqSend").disabled = true;
@@ -903,7 +917,7 @@ $("reorder").onclick = () => {
     pendingReorder = true; $("pinMsg").textContent = "Parent password to reorder chores";
     $("lock").hidden = false; $("lock").scrollIntoView(); stayOpen(); return;
   }
-  setReorder(true); render();
+  setReorder(true); render(); $("board").scrollIntoView();
 };
 
 drawAdjust();

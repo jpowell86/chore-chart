@@ -20,7 +20,6 @@ button{display:flex;justify-content:space-between;align-items:center;gap:8px;wid
 button.done,button.who{background:var(--c);color:#fff}
 .who{justify-content:center}
 #status{margin-bottom:8px}
-#editor{background:var(--card);border-radius:18px;padding:12px;margin-top:12px}
 input,select{width:100%;min-height:44px;margin:4px 0 10px;padding:8px;font:inherit;border:2px solid #7a8699;border-radius:10px;background:var(--card);color:var(--ink)}
 .row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 .row button,#toggle{width:auto;min-height:44px;margin:0;justify-content:center}
@@ -44,6 +43,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+#reorderDone{position:fixed;right:12px;bottom:12px;background:var(--card);box-shadow:0 4px 16px rgba(0,0,0,.4);z-index:5}
 .titleRow{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 #heading{cursor:pointer}
 .titleRow #histToggle{color:var(--ink);width:auto;min-height:40px;margin:0;font-size:16px}
@@ -104,7 +104,9 @@ button:disabled{opacity:.3}
   <div id="reqList"></div>
 </dialog>
 <div id="kb" class="panel" hidden></div>
-<div id="editor" class="panel" hidden>
+<dialog id="editor">
+  <div class="row end"><button type="button" data-close>✕ Close</button></div>
+  <p class="dlgStatus" role="status"></p>
   <h2>Parent menu</h2>
   <div class="row">
     <button type="button" data-open="kidDialog">👧 Kids</button>
@@ -115,6 +117,7 @@ button:disabled{opacity:.3}
     <button id="toggle" type="button">🔒 Lock editor</button>
   </div>
   <div id="ideaList"></div>
+</dialog>
   <dialog id="overDialog">
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p class="dlgStatus" role="status"></p>
@@ -182,9 +185,9 @@ button:disabled{opacity:.3}
   <div class="row"><button type="button" data-kb="note">⌨️ Keyboard</button><button id="adjSave" type="button">Save points</button></div>
   <p id="adjMsg" role="status"></p>
   </dialog>
-</div>
+<div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 7;  // raise by 1 with every change so open devices reload
+const VERSION = 8;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -499,7 +502,7 @@ function chartChore(c, color, kidName){
   return row;
 }
 function setReorder(on){
-  reordering = on; picking = null;
+  reordering = on; picking = null; $("reorderDone").hidden = !on || !!me;
   $("reorder").textContent = on ? "✓ Done reordering" : "↕️ Reorder chores";
   $("myReorder").textContent = on ? "✓ Done reordering" : "↕️ Reorder my chores";
 }
@@ -1050,7 +1053,7 @@ function lock(){
   document.querySelectorAll("dialog[open]").forEach(d => d.close());
   clearTimeout(idle); parent = null; pendingEdit = null; pendingReorder = false; setReorder(false); removing = null; fill(); fillKid(); $("kidMsg").textContent = ""; resetAdjust(); $("kb").hidden = true;
   $("parentPw").value = "";
-  $("editor").hidden = true; $("lock").close();
+  $("lock").close();
   $("toggle").textContent = "🔒 Edit chores";
   render();
 }
@@ -1059,9 +1062,9 @@ $("parentGo").onclick = async () => {
   stayOpen(); $("pinMsg").textContent = "Checking…";
   try{ parent = await signIn(PARENT_EMAIL, $("parentPw").value); }
   catch(e){ $("pinMsg").textContent = "Couldn’t sign in, try again"; return; }
-  $("parentPw").value = ""; $("lock").close(); $("editor").hidden = false;
+  $("parentPw").value = ""; $("lock").close();
   $("toggle").textContent = "🔒 Lock editor"; $("kb").hidden = true; drawAdjust(); render();
-  if(!pendingEdit && !pendingReorder) $("editor").scrollIntoView();
+  if(!pendingEdit && !pendingReorder) $("editor").showModal();
   if(pendingEdit){ const id = pendingEdit; pendingEdit = null; editChore(id); }
   if(pendingReorder){ pendingReorder = false; setReorder(true); render(); }
 };
@@ -1071,15 +1074,14 @@ $("parentGo").onclick = async () => {
 ["click"].forEach(t => $("board").addEventListener(t, () => { if(parent) stayOpen(); }));
 $("familyGo").onclick = () => familySignIn($("familyPw").value);
 ["click","input"].forEach(t => $("kb").addEventListener(t, stayOpen));
-["click","input"].forEach(t => $("editor").addEventListener(t, stayOpen));
-$("toggle").onclick = () => {
-  if(!$("editor").hidden){ lock(); return; }
-  $("pinMsg").textContent = "Parent password"; $("lock").showModal(); stayOpen();
-};
+["editor","kidDialog","choreDialog","pointsDialog","overDialog"].forEach(id =>
+  ["click","input"].forEach(t => $(id).addEventListener(t, () => { if(parent) stayOpen(); })));
+$("reorderDone").onclick = lock;
+$("toggle").onclick = lock;
 $("heading").onclick = () => {
   if(kidMode) return;   // children's own devices have no parent tools
-  if(!$("editor").hidden){ $("editor").scrollIntoView(); return; }
-  $("toggle").onclick();
+  if(parent){ status(""); $("editor").showModal(); stayOpen(); return; }
+  $("pinMsg").textContent = "Parent password"; $("lock").showModal(); stayOpen();
 };
 $("heading").addEventListener("keydown", e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); $("heading").click(); } });
 $("freq").onchange = () => $("days").hidden = $("freq").value !== "days";
@@ -1117,7 +1119,7 @@ $("reorder").onclick = () => {
     pendingReorder = true; $("pinMsg").textContent = "Parent password to reorder chores";
     $("lock").showModal(); stayOpen(); return;
   }
-  setReorder(true); render(); $("board").scrollIntoView();
+  $("editor").close(); setReorder(true); render(); $("board").scrollIntoView();
 };
 
 // ----- Chore suggestions -----
@@ -1159,7 +1161,7 @@ setInterval(tick, 1000);
 $("version").textContent = "Version " + VERSION;
 async function checkVersion(){
   // don't interrupt someone who is typing or using the parent tools
-  if(document.querySelector("dialog[open]") || !$("editor").hidden || reordering ||
+  if(document.querySelector("dialog[open]") || parent || reordering ||
      document.activeElement?.tagName === "INPUT") return;
   try{
     const r = await fetch(location.pathname + "?check=" + Date.now(), {cache:"no-store"});

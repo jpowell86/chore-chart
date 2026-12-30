@@ -43,6 +43,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 #emojis{max-height:220px;overflow:auto;margin-bottom:10px;padding:0 8px;border:2px solid #7a8699;border-radius:10px}
 #emojis button{min-width:48px;font-size:24px}
 [hidden]{display:none!important}
+main button{touch-action:manipulation}
 .lockSwitch{display:flex;align-items:center;gap:8px;margin-right:8px}
 .top{flex-wrap:wrap;justify-content:flex-end}
 #menuBtn{width:auto;min-height:36px;margin:0;font-size:16px;color:var(--ink)}
@@ -193,7 +194,7 @@ button:disabled{opacity:.3}
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 10;  // raise by 1 with every change so open devices reload
+const VERSION = 11;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -553,6 +554,7 @@ async function toggleStep(c, step, kidName){
   if(me && rec && !isKid(own, rec.kid)) return;
   const path = "/progress/" + c.id + "/" + periodKey(c) + "/" + step.id;
   const on = !ticked(c)[step.id];
+  if(!on && rec && !secondTap(c.id + step.id)){ status("Double tap to undo."); return; }
   if(!await write(path, on ? true : null)) return;
   await addLog(family, {kid:me ? mine : columnOf(c), task:c.task, step:step.text, pts:0, on, time:Date.now()});
   if(!on && rec) await write("/" + rec.day + "/" + c.id, null);   // no longer complete
@@ -583,6 +585,14 @@ function withSteps(button, c, color, kidName){
   return box;
 }
 
+// Undoing takes two quick taps, so a stray touch can't uncheck anything
+let lastTap = {key:"", time:0};
+function secondTap(key){
+  const yes = lastTap.key === key && Date.now() - lastTap.time < 600;
+  lastTap = yes ? {key:"", time:0} : {key, time:Date.now()};
+  return yes;
+}
+
 function choreButton(chore, id, color, kidName){
   const rec = done(chore);
   const b = el("button"); b.type = "button";
@@ -595,7 +605,10 @@ function choreButton(chore, id, color, kidName){
   b.onclick = () => {
     if(!rec && chore.steps && stepsDone(chore) < chore.steps.length){ openSteps.add(chore.id); render(); return; }
     if(me && rec && !isKid(kids().find(k => k.id === mineId()) || {}, rec.kid)) return;
-    if(rec) write("/" + rec.day + "/" + id, null);
+    if(rec){
+      if(secondTap(id)) write("/" + rec.day + "/" + id, null);
+      else b.querySelector("small").textContent = "Double tap to undo";
+    }
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});
     else if(me) save(id, {kid:mineId(), pts:chore.pts});
     else { picking = picking === id ? null : id; render(); }

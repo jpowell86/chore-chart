@@ -166,14 +166,15 @@ button:disabled{opacity:.3}
 </div>
 <script>
 // ===== SETTINGS: EDIT THESE =====
-const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
-const SECRET = "ishotamaninreno";
-const API_KEY = "AIzaSyBAyHbP-Sy9AGhbxg82OQ64PFSKREHpgx8";  // Firebase Project settings > Web API key
-const FAMILY_EMAIL = "PowellFamily@powellfamily.net";
-const PARENT_EMAIL = "Powellparents@powellfamily.net";
+const DB_URL = "";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
+const SECRET = "change-me-to-a-long-random-word";
+
+const API_KEY = "";  // Firebase Project settings > Web API key
+const FAMILY_EMAIL = "family@example.com";
+const PARENT_EMAIL = "parent@example.com";
 // Never type either password into this file
 // Kids and chores are added on screen and stored only in the database.
-// =============
+// ================================
 
 const URL_ = DB_URL.replace(/\/$/,"") + "/chores/" + SECRET;
 let data = {}, picking = null, ready = false;
@@ -272,6 +273,17 @@ function start(){
   else $("login").hidden = false;
 }
 
+// History of checks and unchecks. A failure here never undoes the check-off
+async function record(who, choreId, rec, on){
+  const id = "/log/h" + Date.now() + Math.floor(Math.random()*1000);
+  const entry = {kid:rec.kid, task:((data.list || {})[choreId] || {}).task || "Removed chore", pts:rec.pts, on, time:Date.now()};
+  try{
+    const r = await fetch(URL_ + id + ".json?auth=" + await token(who), {method:"PUT", body:JSON.stringify(entry)});
+    if(!r.ok) throw 0;
+    apply(id, entry);
+  }catch(e){ status("Saved, but it couldn’t be added to the history. Check the database rules."); }
+}
+
 async function write(path, value){
   if(!ready){ status("Still connecting, try again in a moment."); return false; }
   // parents manage the setup; everyone else can only add requests, ideas and check-offs
@@ -279,11 +291,14 @@ async function write(path, value){
   const who = me && /\/order$/.test(path) ? me : admin ? parent : family;
   if(!who){ status("Unlock the editor first."); return false; }
   let ok = false;
+  const tick = path.match(/^\/\d{4}-\d\d-\d\d\/([^\/]+)$/);
+  const before = tick && (data[path.split("/")[1]] || {})[tick[1]];
   try{
     const r = await fetch(URL_ + path + ".json?auth=" + await token(who), value
       ? {method:"PUT", body:JSON.stringify(value)} : {method:"DELETE"});
     if(!r.ok) throw 0;
     apply(path, value); status(""); ok = true;
+    if(tick && (value || before)) await record(who, tick[1], value || before, !!value);
   }catch(e){ status("That didn’t save. It may already be claimed, or the rules blocked it."); }
   render();
   return ok;
@@ -720,8 +735,9 @@ const openHistory = new Set();   // which children's sections are open
 function renderHistory(){
   const box = $("history"); box.textContent = "";
   const own = kids().find(k => k.id === mineId());
-  const list = ledger().filter(e => !me || (own && isKid(own, e.kid))).sort((a,b) => b.time - a.time);
-  if(!list.length){ box.append(el("p", "Nothing redeemed yet.")); return; }
+  const list = ledger().concat(Object.values(data.log || {}))
+    .filter(e => !me || (own && isKid(own, e.kid))).sort((a,b) => b.time - a.time);
+  if(!list.length){ box.append(el("p", "Nothing yet.")); return; }
   const groups = new Map(kids().filter(k => !me || k.id === mineId()).map(k => [k.id, {name:k.name, entries:[]}]));
   list.forEach(e => {
     const k = kids().find(x => isKid(x, e.kid)), key = k ? k.id : e.kid;
@@ -738,11 +754,14 @@ function renderHistory(){
     head.onclick = () => { if(!openHistory.delete(key)) openHistory.add(key); show(); };
     show(); box.append(head, body);
     if(!g.entries.length) body.append(el("p", "Nothing yet."));
-    g.entries.forEach(e => {
+    g.entries.slice(0,100).forEach(e => {   // newest 100 per child
       const row = el("div"); row.className = "row";
       const when = new Date(e.time).toLocaleString(undefined, {dateStyle:"medium", timeStyle:"short"});
-      row.append(el("p", when + ": " + (e.delta > 0 ? "+" : "") + e.delta + " points, " + e.note));
-      if(parent) row.append(mini(undoing === e.id ? "Tap again to delete" : "Delete", () => {
+      const check = "on" in e;
+      row.append(el("p", when + ": " + (check
+        ? (e.on ? "✅ Checked " : "↩️ Unchecked ") + e.task + " (" + (e.on ? "+" : "−") + e.pts + " points)"
+        : (e.delta > 0 ? "+" : "") + e.delta + " points, " + e.note)));
+      if(parent && !check) row.append(mini(undoing === e.id ? "Tap again to delete" : "Delete", () => {
         if(undoing !== e.id){ undoing = e.id; render(); return; }
         undoing = null; write("/ledger/" + e.id, null);
       }));

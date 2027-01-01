@@ -194,7 +194,7 @@ button:disabled{opacity:.3}
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 12;  // raise by 1 with every change so open devices reload
+const VERSION = 13;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -678,7 +678,10 @@ function render(){
     const card = el("section"); card.style.setProperty("--c", kid.color);
     const waiting = pending().filter(r => r.kid === kid.id).length;
     const total = el("button", "⭐ " + balance(kid.id) + " points (" +
-      sum(today.filter(r => isKid(kid, r.kid))) + " today) 🎁" + (waiting ? " " + waiting + " waiting" : ""));
+      (sum(today.filter(r => isKid(kid, r.kid))) +
+      // chore credit a parent awarded today (done for a sibling, or made up)
+      ledger().filter(e => e.chore && e.delta > 0 && isKid(kid, e.kid) && dayKey(new Date(e.time)) === dayKey(now))
+        .reduce((t,e) => t + e.delta, 0)) + " today) 🎁" + (waiting ? " " + waiting + " waiting" : ""));
     total.type = "button"; total.className = "link"; total.onclick = () => openRequest(kid.id);
     card.append(el("h2", kid.name), total);
     chores.filter(c => isKid(kid, c.who) && due(c)).forEach(c =>

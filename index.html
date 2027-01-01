@@ -194,7 +194,7 @@ button:disabled{opacity:.3}
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 11;  // raise by 1 with every change so open devices reload
+const VERSION = 12;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -364,7 +364,9 @@ function period(freq, day){
 function done(c){
   const f = freqOf(c), now = period(f, dayKey(new Date()));
   const day = Object.keys(data).find(d => isDay(d) && data[d][c.id] && period(f,d) === now);
-  return day && {day, ...data[day][c.id]};
+  if(day) return {day, ...data[day][c.id]};
+  const cover = ledger().find(e => e.cover && e.chore === c.id && period(f,e.date) === now);
+  return cover && {day:cover.date, kid:cover.kid, cover:cover.id};
 }
 // Every other day, counted from the day the schedule was set
 const dayNum = d => Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
@@ -418,7 +420,7 @@ function missed(c){
   const short = x => x.toLocaleDateString(undefined, {weekday:"short", month:"short", day:"numeric"});
   if(f === "once"){
     const [y,m,day] = start.split("-").map(Number);
-    return !done(c) && start < today ? {text:"Past due since " + short(new Date(y,m-1,day)), items:[]} : none;
+    return !done(c) && start < today && !made.length ? {text:"Past due since " + short(new Date(y,m-1,day)), items:[], since:start} : none;
   }
   if(f === "weekly" || f === "fortnight" || f === "monthly"){
     const now = period(f, today);
@@ -440,11 +442,17 @@ function missed(c){
   }
   return items.length ? {text:"Missed " + items.map(i => i.label).join(", "), items} : none;
 }
-async function approve(c, item, kid, button){
-  button.disabled = true;
-  await write("/ledger/r" + Date.now(), {kid, delta:c.pts, time:Date.now(), chore:c.id, date:item.date,
-    note:"Made up: " + c.task + " (" + item.label + ")"});
-  button.disabled = false;
+async function approve(c, item, kid){
+  const helped = c.who !== "shared" && !isKid(kids().find(k => k.id === kid), c.who);
+  await addEntry({kid, delta:c.pts, chore:c.id, date:item.date,
+    note:(helped ? "Did " + nameOf(c.who) + "’s chore: " : "Made up: ") + c.task + " (" + item.label + ")"});
+}
+async function deduct(c, item, kid, button){
+  // first tap asks, second tap takes the points
+  if(!button.dataset.sure){ button.dataset.sure = "1"; button.textContent = "Tap again to deduct from " + nameOf(kid); return; }
+  const take = Math.min(c.pts, Math.max(0, balance(kid)));   // totals never drop below zero
+  await addEntry({kid, delta:take ? -take : 0, chore:c.id, date:item.date,
+    note:"Missed: " + c.task + " (" + item.label + ")"});
 }
 function addMissed(card, chores){
   const list = chores.map(c => [c, missed(c)]).filter(x => x[1].text);
@@ -453,13 +461,16 @@ function addMissed(card, chores){
   list.forEach(([c,m]) => {
     card.append(el("p", (c.emoji || "") + " " + c.task + ". " + m.text));
     if(!parent) return;
-    // shared chores: the parent picks who made it up
-    const who = c.who === "shared" ? kids() : kids().filter(k => isKid(k, c.who));
-    m.items.forEach(item => who.forEach(k => {
-      const b = el("button", "✓ Approve " + item.label + (c.who === "shared" ? " for " + k.name : "") + " (+" + c.pts + ")");
-      b.type = "button"; b.onclick = () => approve(c, item, k.id, b);
-      card.append(b);
-    }));
+    reveal(card, openReview, c.id, "Review", () => {
+      const owners = c.who === "shared" ? kids() : kids().filter(k => isKid(k, c.who));
+      // a one-time chore stays open to do, so it can only be deducted
+      const items = m.items.length ? m.items : [{date:m.since, label:"past due", only:true}];
+      items.forEach(item => {
+        card.append(el("p", item.label + ":"));
+        if(!item.only) kids().forEach(k => card.append(action("✓ " + k.name + " did it (+" + c.pts + ")", () => approve(c, item, k.id))));
+        owners.forEach(k => card.append(action("− Deduct " + c.pts + " from " + k.name, b => deduct(c, item, k.id, b))));
+      });
+    });
   });
 }
 
@@ -499,7 +510,7 @@ async function moveChore(id, step, visible = () => true){
 let reordering = false, pendingReorder = false;
 function chartChore(c, color, kidName){
   const button = choreButton(c, c.id, color, kidName);
-  if(!reordering || !(parent || (me && columnOf(c) === mineId()))) return withSteps(button, c, color, kidName);
+  if(!reordering || !(parent || (me && columnOf(c) === mineId()))) return withCover(withSteps(button, c, color, kidName), c);
   const shown = column(c).filter(due), i = shown.findIndex(x => x.id === c.id);
   const row = el("div"); row.className = "sortRow";
   button.onclick = button.onpointerdown = null;   // no check-offs while reordering
@@ -557,7 +568,7 @@ async function toggleStep(c, step, kidName){
   if(!on && rec && !secondTap(c.id + step.id)){ status("Double tap to undo."); return; }
   if(!await write(path, on ? true : null)) return;
   await addLog(family, {kid:me ? mine : columnOf(c), task:c.task, step:step.text, pts:0, on, time:Date.now()});
-  if(!on && rec) await write("/" + rec.day + "/" + c.id, null);   // no longer complete
+  if(!on && rec && !rec.cover) await write("/" + rec.day + "/" + c.id, null);   // no longer complete
   else if(on && !rec && stepsDone(c) === c.steps.length){
     const kid = kidName || (me && mine);
     if(kid) await save(c.id, {kid, pts:c.pts});
@@ -565,6 +576,35 @@ async function toggleStep(c, step, kidName){
   }
 }
 const openSteps = new Set();   // groups stay open when the chart redraws
+const openCover = new Set(), openReview = new Set();
+// A collapsible parent-only section
+function reveal(box, set, key, title, fill){
+  const open = set.has(key);
+  const head = el("button", (open ? "▼ " : "▶ ") + title); head.type = "button"; head.className = "step";
+  head.setAttribute("aria-expanded", open);
+  head.onclick = () => { if(!set.delete(key)) set.add(key); render(); };
+  box.append(head);
+  if(open) fill();
+}
+function action(text, run){
+  const b = el("button", text); b.type = "button"; b.className = "step";
+  b.onclick = async () => { b.disabled = true; await run(b); b.disabled = false; };
+  return b;
+}
+const addEntry = entry => write("/ledger/r" + Date.now(), {time:Date.now(), ...entry});
+
+function withCover(node, c){
+  if(!parent || c.who === "shared" || done(c)) return node;
+  const box = el("div"); box.append(node);
+  reveal(box, openCover, c.id, "👥 Done by someone else", () =>
+    kids().filter(k => !isKid(k, c.who)).forEach(k => box.append(action("Award " + k.name + " +" + c.pts, async () => {
+      if(done(c)) return;
+      await addEntry({kid:k.id, delta:c.pts, chore:c.id, date:dayKey(new Date()), cover:true,
+        note:"Did " + nameOf(c.who) + "’s chore: " + c.task});
+    }))));
+  return box;
+}
+
 function withSteps(button, c, color, kidName){
   if(!c.steps) return button;
   const box = el("div"); box.append(button);
@@ -599,14 +639,15 @@ function choreButton(chore, id, color, kidName){
   const owner = rec && kids().find(k => isKid(k, rec.kid));
   b.style.setProperty("--c", owner ? owner.color : color);
   if(rec) b.className = "done";
-  const label = el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && !kidName ? " (" + nameOf(rec.kid) + ")" : ""));
+  const label = el("span", (rec ? "✓ " : "") + (chore.emoji || "") + " " + chore.task + (LABEL[freqOf(chore)] ? " · " + LABEL[freqOf(chore)] : "") + (rec && rec.cover ? " (done by " + nameOf(rec.kid) + ")" : rec && !kidName ? " (" + nameOf(rec.kid) + ")" : ""));
   label.append(el("small", nextText(chore)));
   b.append(label, el("span", "+" + chore.pts));
   b.onclick = () => {
     if(!rec && chore.steps && stepsDone(chore) < chore.steps.length){ openSteps.add(chore.id); render(); return; }
     if(me && rec && !isKid(kids().find(k => k.id === mineId()) || {}, rec.kid)) return;
+    if(rec && rec.cover && !parent){ status("Only a parent can undo this one."); return; }
     if(rec){
-      if(secondTap(id)) write("/" + rec.day + "/" + id, null);
+      if(secondTap(id)) write(rec.cover ? "/ledger/" + rec.cover : "/" + rec.day + "/" + id, null);
       else b.querySelector("small").textContent = "Double tap to undo";
     }
     else if(kidName) save(id, {kid:kidName, pts:chore.pts});

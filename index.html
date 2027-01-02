@@ -66,6 +66,7 @@ main button{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none
 .sortRow button:first-child{flex:1;min-width:0}
 .sortRow button+button{width:48px;flex:none;justify-content:center;padding:0}
 button:disabled{opacity:.3}
+#reqOptions{margin-bottom:10px}
 #amount{min-width:70px;text-align:center;font-size:32px;align-self:center}
 #kb .row{flex-wrap:nowrap;justify-content:center;gap:3px;margin-bottom:4px}
 #kb button{flex:1;min-width:0;min-height:48px;padding:0}
@@ -103,10 +104,8 @@ button:disabled{opacity:.3}
   <div class="row end"><button type="button" data-close>✕ Close</button></div>
   <p class="dlgStatus" role="status"></p>
   <h2 id="reqTitle">Request a reward</h2>
-  <div class="row"><button type="button" data-rstep="-5">−5</button><button type="button" data-rstep="-1">−1</button><output id="reqAmount">1</output><button type="button" data-rstep="1">+1</button><button type="button" data-rstep="5">+5</button></div>
-  <div class="row" id="reqIdeas"></div>
-  <label>What would you like?<input id="reqNote" maxlength="60"></label>
-  <div class="row"><button type="button" data-kb="reqNote">⌨️ Keyboard</button><button id="reqSend" type="button">Send request</button></div>
+  <div id="reqOptions"></div>
+  <div class="row"><button id="reqSend" type="button">Send request</button></div>
   <p id="reqMsg" role="status"></p>
   <div id="reqList"></div>
 </dialog>
@@ -186,15 +185,23 @@ button:disabled{opacity:.3}
   <h2>Redeem or add points</h2>
   <div class="row" id="adjKid"></div>
   <div class="row" id="adjMode"></div>
+  <div id="redeemOptions"></div>
+  <div id="bonusFields">
   <div class="row"><button type="button" data-step="-5">−5</button><button type="button" data-step="-1">−1</button><output id="amount">1</output><button type="button" data-step="1">+1</button><button type="button" data-step="5">+5</button></div>
-  <div class="row" id="ideas"></div>
   <label>Description<input id="note" maxlength="60"></label>
-  <div class="row"><button type="button" data-kb="note">⌨️ Keyboard</button><button id="adjSave" type="button">Save points</button></div>
+  <div class="row"><button type="button" data-kb="note">⌨️ Keyboard</button></div>
+  </div>
+  <div class="row"><button id="adjSave" type="button">Save points</button></div>
   <p id="adjMsg" role="status"></p>
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 14;  // raise by 1 with every change so open devices reload
+const VERSION = 15;
+// The rewards that points can be redeemed for
+const REWARDS = [
+  {name:"Xbox time, 30 minutes", pts:10},
+  {name:"Xbox time, 60 minutes", pts:20}
+];  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -870,7 +877,18 @@ function renderList(chores){
 }
 
 // ----- Points: redeem, bonus, history -----
-let adjKid = null, mode = -1, amount = 1;
+let adjKid = null, mode = -1, amount = 1, adjReward = null, reqReward = null;
+// One button per reward; the chosen one stays highlighted
+function rewardButtons(box, chosen, pick){
+  $(box).textContent = "";
+  REWARDS.forEach(r => {
+    const b = el("button", "🎮 " + r.name + " (" + r.pts + " points)"); b.type = "button";
+    if(r === chosen) b.className = "who";
+    b.style.setProperty("--c", "#1d7f4e"); b.setAttribute("aria-pressed", r === chosen);
+    b.onclick = () => pick(r);
+    $(box).append(b);
+  });
+}
 function choose(box, items, current, pick){
   $(box).textContent = "";
   items.forEach(([value,text]) => {
@@ -883,20 +901,23 @@ function drawAdjust(){
   choose("adjKid", kids().map(k => [k.id,k.name]), adjKid, v => adjKid = v);
   choose("adjMode", [[-1,"🎁 Redeem"],[1,"⭐ Add bonus"]], mode, v => mode = v);
   $("amount").textContent = amount;
+  $("redeemOptions").hidden = mode > 0; $("bonusFields").hidden = mode < 0;
+  rewardButtons("redeemOptions", adjReward, r => { adjReward = r; $("adjMsg").textContent = ""; drawAdjust(); });
 }
-function resetAdjust(){ mode = -1; amount = 1; $("note").value = ""; $("adjMsg").textContent = ""; drawAdjust(); }
+function resetAdjust(){ mode = -1; amount = 1; adjReward = null; $("note").value = ""; $("adjMsg").textContent = ""; drawAdjust(); }
 document.querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
   amount = Math.max(1, amount + Number(b.dataset.step)); drawAdjust();
 });
-["🍦 Ice cream","📱 Screen time","🎬 Movie night","🧸 Toy","💵 Pocket money","🌙 Late bedtime"].forEach(t =>
-  $("ideas").append(mini(t, () => $("note").value = t)));
 $("adjSave").onclick = async () => {
-  const note = $("note").value.trim(), say = t => $("adjMsg").textContent = t;
+  const say = t => $("adjMsg").textContent = t;
+  if(mode < 0 && !adjReward){ say("Pick a reward first."); return; }
+  const note = mode < 0 ? adjReward.name : $("note").value.trim();
+  const points = mode < 0 ? adjReward.pts : amount;
   if(!adjKid){ say("Add a child first."); return; }
   if(!note){ say("Add a description first."); return; }
-  if(mode < 0 && amount > balance(adjKid)){ say(nameOf(adjKid) + " only has " + balance(adjKid) + " points."); return; }
+  if(mode < 0 && points > balance(adjKid)){ say(nameOf(adjKid) + " only has " + balance(adjKid) + " points."); return; }
   $("adjSave").disabled = true;
-  const ok = await write("/ledger/r" + Date.now(), {kid:adjKid, delta:mode*amount, note, time:Date.now()});
+  const ok = await write("/ledger/r" + Date.now(), {kid:adjKid, delta:mode*points, note, time:Date.now()});
   $("adjSave").disabled = false;
   if(ok){ resetAdjust(); say("Saved."); }
 };
@@ -1004,7 +1025,7 @@ $("kidSave").onclick = async () => {
 };
 
 // ----- Reward requests -----
-let reqKid = null, reqAmount = 1;
+let reqKid = null;
 const pending = () => Object.entries(data.requests || {}).map(([id,r]) => ({id, ...r}))
   .filter(r => !ledger().some(e => e.req === r.id)).sort((a,b) => a.time - b.time);
 const reqSay = t => $("reqMsg").textContent = t;
@@ -1018,7 +1039,7 @@ async function approveRequest(r, button){
 }
 function renderRequests(){
   $("reqTitle").textContent = reqKid ? "Request a reward for " + nameOf(reqKid) + " (" + balance(reqKid) + " points)" : "Request a reward";
-  $("reqAmount").textContent = reqAmount;
+  rewardButtons("reqOptions", reqReward, r => { reqReward = r; reqSay(""); renderRequests(); });
   const list = pending().filter(r => !me || r.kid === mineId()), box = $("reqList"); box.textContent = "";
   if(list.length) box.append(el("h3", "Waiting for a parent"));
   list.forEach(r => {
@@ -1032,24 +1053,19 @@ function renderRequests(){
   });
 }
 function openRequest(id){
-  if(id !== reqKid){ reqAmount = 1; $("reqNote").value = ""; }
+  reqReward = null;
   reqKid = id; reqSay(""); status(""); renderRequests(); $("requests").showModal();
 }
 $("requests").addEventListener("close", () => $("kb").hidden = true);
 $("requests").addEventListener("click", () => { if(parent) stayOpen(); });
-document.querySelectorAll("[data-rstep]").forEach(b => b.onclick = () => {
-  reqAmount = Math.max(1, reqAmount + Number(b.dataset.rstep)); $("reqAmount").textContent = reqAmount;
-});
-["🍦 Ice cream","📱 Screen time","🎬 Movie night","🧸 Toy","💵 Pocket money","🌙 Late bedtime"].forEach(t =>
-  $("reqIdeas").append(mini(t, () => $("reqNote").value = t)));
 $("reqSend").onclick = async () => {
-  const note = $("reqNote").value.trim();
-  if(!reqKid || !note){ reqSay("Say what you’d like first."); return; }
+  const reward = reqReward;
+  if(!reqKid || !reward){ reqSay("Pick a reward first."); return; }
   const free = balance(reqKid) - pending().filter(r => r.kid === reqKid).reduce((t,r) => t + r.pts, 0);
-  if(reqAmount > free){ reqSay("You have " + free + " points free to use."); return; }
+  if(reward.pts > free){ reqSay("You have " + free + " points free to use."); return; }
   $("reqSend").disabled = true;
-  if(await write("/requests/q" + Date.now(), {kid:reqKid, pts:reqAmount, note, time:Date.now()})){
-    $("reqNote").value = ""; reqAmount = 1; renderRequests(); reqSay("Sent! Ask a parent to approve it.");
+  if(await write("/requests/q" + Date.now(), {kid:reqKid, pts:reward.pts, note:reward.name, time:Date.now()})){
+    reqReward = null; renderRequests(); reqSay("Sent! Ask a parent to approve it.");
   }
   $("reqSend").disabled = false;
 };

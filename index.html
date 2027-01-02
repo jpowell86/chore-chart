@@ -194,7 +194,7 @@ button:disabled{opacity:.3}
   </dialog>
 <div class="row"><button id="reorderDone" type="button" hidden>✓ Done reordering</button></div>
 <script>
-const VERSION = 13;  // raise by 1 with every change so open devices reload
+const VERSION = 14;  // raise by 1 with every change so open devices reload
 /// ===== SETTINGS: EDIT THESE =====
 const DB_URL = "https://chore-chart-9b27d-default-rtdb.firebaseio.com";  // e.g. "https://your-project-default-rtdb.firebaseio.com"
 const SECRET = "ishotamaninreno";
@@ -325,12 +325,25 @@ async function write(path, value){
   const tick = path.match(/^\/\d{4}-\d\d-\d\d\/([^\/]+)$/);
   const before = tick && (data[path.split("/")[1]] || {})[tick[1]];
   try{
-    const r = await fetch(URL_ + path + ".json?auth=" + await token(who), value
+    const send = async () => fetch(URL_ + path + ".json?auth=" + await token(who), value
       ? {method:"PUT", body:JSON.stringify(value)} : {method:"DELETE"});
-    if(!r.ok) throw 0;
+    let r = await send();
+    if(r.status === 401){ who.exp = 0; r = await send(); }   // renew the sign-in and try once more
+    if(!r.ok) throw r.status;
     apply(path, value); status(""); ok = true;
     if(tick && (value || before)) await record(who, tick[1], value || before, !!value);
-  }catch(e){ status("That didn’t save. It may already be claimed, or the rules blocked it."); }
+  }catch(e){
+    // this screen may be out of date, so reload what the database actually holds
+    try{
+      const r = await fetch(URL_ + ".json?auth=" + await token(me || family));
+      if(r.ok) data = await r.json() || {};
+    }catch(x){}
+    const id = tick ? tick[1] : path.split("/")[2];
+    const what = ((data.list || {})[id] || {}).task || path.split("/")[1];
+    status("Couldn’t save “" + what + "” at " + new Date().toLocaleTimeString() + " (" +
+      (e === 401 ? "blocked by the database" : typeof e === "number" && e ? "error " + e : "no connection or sign-in problem") +
+      "). The screen has been refreshed.");
+  }
   render();
   return ok;
 }
